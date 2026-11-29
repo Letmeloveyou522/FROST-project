@@ -116,6 +116,16 @@
     <input id="longServerOpens" type="checkbox" style="width: auto;" />
     Server opens the sites below (one per line, each opened once per round in random order)
   </label>
+  <label>
+    Burst size: open this many tabs back-to-back (keeping earlier ones behind), then close them all and repeat.
+    1 = open one at a time. Set to 3 to mimic "open 3 tabs, then close all". Each visit logs bgOpen (tabs already behind it).
+    <input id="longBurstSize" type="number" value="1" min="1" max="10" step="1" />
+  </label>
+  <label>
+    Close gap (s): with burst &gt; 1, close the tabs one at a time (foreground first), waiting this long
+    between closes so each revealed tab is separate. 0 = close them all at once.
+    <input id="longCloseGap" type="number" value="0" min="0" step="0.5" />
+  </label>
   <textarea id="longUrls" rows="7" style="width: 100%; box-sizing: border-box; font-size: 13px;">https://chatgpt.com/
 https://www.coupang.com/
 https://www.figma.com/
@@ -144,6 +154,22 @@ https://www.youtube.com/</textarea>
     Settle after each cache reset, before the quiet time (seconds)
     <input id="longSettleS" type="number" value="5" min="0" step="0.5" />
   </label>
+
+  <fieldset style="margin-top: 12px; border: 1px solid #ccc; border-radius: 6px;">
+    <legend><b>MULTI-TAB: background tabs</b> (concurrent noise under the target)</legend>
+    <label>
+      Number of background tabs kept open (0 = single-tab / off)
+      <input id="longBgCount" type="number" value="0" min="0" max="5" step="1" />
+    </label>
+    <label>
+      Background sites (one per line; random, load-and-sit, rotated). Leave empty to reuse the target list above.
+      <textarea id="longBgUrls" rows="4" style="width: 100%; box-sizing: border-box; font-size: 13px;"></textarea>
+    </label>
+    <label>
+      Rotate one background tab every (seconds)
+      <input id="longBgRotateS" type="number" value="30" min="2" step="1" />
+    </label>
+  </fieldset>
 
   <label>
     Save under label (data/&lt;label&gt;.jsonl; keep it out of the training labels)
@@ -356,6 +382,11 @@ https://www.youtube.com/</textarea>
             openS: parseFloat(document.getElementById("longOpenS").value),
             cacheReset: document.getElementById("longCacheReset").checked,
             settleS: parseFloat(document.getElementById("longSettleS").value),
+            bgCount: parseInt(document.getElementById("longBgCount").value) || 0,
+            bgUrls: document.getElementById("longBgUrls").value.split("\n").map((u) => u.trim()).filter(Boolean),
+            bgRotateS: parseFloat(document.getElementById("longBgRotateS").value) || 30,
+            burstSize: parseInt(document.getElementById("longBurstSize").value) || 1,
+            closeGapS: parseFloat(document.getElementById("longCloseGap").value) || 0,
           }
         : {};
       if (serverOpens && opts.urls.length === 0) { statusEl.textContent = "List at least one site, or untick the box"; return; }

@@ -606,10 +606,30 @@ class SiteOpener:
     settles for settle_s before the next quiet time starts.
     """
 
-    def __init__(self, urls, quiet_s, open_s, cache_reset=False, settle_s=0):
+    def __init__(self, urls, quiet_s, open_s, cache_reset=False, settle_s=0,
+                 bg_urls=None, bg_count=0, bg_rotate_s=30, burst_size=1, close_gap_s=0.0):
         self.urls, self.quiet_s, self.open_s = list(urls), quiet_s, open_s
         self.cache_reset, self.settle_s = cache_reset, settle_s
-        self.opens = []  # {"epochMs": time the open command was sent, "url": ...}
+        # BURST (accumulate) mode: open burst_size target tabs back-to-back, keeping
+        # each one as the foreground for open_s while the earlier ones sit behind it,
+        # then close them all and repeat. This mimics hand-browsing where you open a
+        # few tabs without closing, so a target opens with 0, 1, ... bgOpen real target
+        # tabs already loaded behind it (logged per visit). burst_size=1 = classic
+        # one-at-a-time behaviour.
+        self.burst_size = max(int(burst_size or 1), 1)
+        # When closing a burst, close_gap_s > 0 closes the tabs one at a time, the
+        # foreground (last opened) first, waiting this long between closes. Each close
+        # reveals the tab behind it as the new foreground (which may itself read from
+        # disk), like a user closing tabs back to front. 0 = close them all at once.
+        self.close_gap_s = max(float(close_gap_s or 0), 0.0)
+        # MULTI-TAB: keep bg_count background tabs open the whole recording
+        # (load-and-sit), swapping one for a fresh random site every bg_rotate_s.
+        # They add a steady background contention under the cycling target site.
+        self.bg_urls = list(bg_urls) if bg_urls else list(urls)
+        self.bg_count, self.bg_rotate_s = int(bg_count or 0), bg_rotate_s
+        self.opens = []     # target opens {"epochMs", "url", "role": "target"}
+        self.bg_opens = []  # background opens {"epochMs", "url", "role": "background"}
+        self.bg_tabs = []   # currently-open background tabs: {"id", "url"}
         self.events = []  # {"epochMs", "kind": "cache_reset" | "cache_reset_failed", "url": "", "durS"}
         self.stopped = threading.Event()
         self.lock = threading.Lock()
@@ -621,10 +641,15 @@ class SiteOpener:
     def start(self):
         """Called the moment recording starts."""
         threading.Thread(target=self._run, daemon=True).start()
+        if self.bg_count > 0:
+            threading.Thread(target=self._bg_run, daemon=True).start()
 
     def _run(self):
         # the cache was reset right before recording started: let the system settle first
         if self.cache_reset and self.stopped.wait(self.settle_s):
+            return
+        if self.burst_size > 1:
+            self._run_burst()
             return
         order = []
         while not self.stopped.wait(random.uniform(*self.quiet_s)):
@@ -638,7 +663,7 @@ class SiteOpener:
                 print(f"[long] failed to open {url}: {e}")
                 continue
             with self.lock:
-                self.opens.append({"epochMs": sent, "url": url})
+                self.opens.append({"epochMs": sent, "url": url, "role": "target"})
             print(f"[long] server opened {url}")
             self.stopped.wait(self.open_s)
             try:
@@ -651,6 +676,75 @@ class SiteOpener:
                 self._reset_cache()
                 if self.stopped.wait(self.settle_s):
                     return
+
+    def _run_burst(self):
+        """Accumulate burst_size target tabs (each foreground for open_s, earlier ones
+        sitting behind it), then close them all and repeat. Each visit logs bgOpen =
+        how many target tabs were already open behind it (0, 1, 2, ...)."""
+        order = []
+        while not self.stopped.is_set():
+            if self.stopped.wait(random.uniform(*self.quiet_s)):
+                return
+            tabs = []
+            for _ in range(self.burst_size):
+                if not order:
+                    order = random.sample(self.urls, len(self.urls))
+                url = order.pop()
+                sent = time.time() * 1000
+                try:
+                    tab = _cdp("/json/new?" + quote(url, safe=""), method="PUT")
+                except Exception as e:
+                    print(f"[long] failed to open {url}: {e}")
+                    continue
+                with self.lock:
+                    self.opens.append({"epochMs": sent, "url": url, "role": "target",
+                                       "bgOpen": len(tabs)})
+                print(f"[long] burst opened {url} ({len(tabs) + 1} tab(s) up)")
+                tabs.append(tab)
+                if self.stopped.wait(self.open_s):
+                    self._close_all(tabs)
+                    return
+            self._close_staggered(tabs)
+            if self.cache_reset and not self.stopped.is_set():
+                self._reset_cache()
+                if self.stopped.wait(self.settle_s):
+                    return
+
+    def _close_all(self, tabs):
+        for tab in tabs:
+            try:
+                _cdp(f"/json/close/{tab['id']}")
+            except Exception as e:
+                print(f"[long] failed to close tab: {e}")
+        if self.measurement_tab:
+            try:
+                _cdp(f"/json/activate/{self.measurement_tab}")
+            except Exception:
+                pass
+
+    def _close_staggered(self, tabs):
+        """Close tabs one at a time, the foreground (last opened) first, waiting
+        close_gap_s between closes so each tab revealed behind it is a separate event.
+        close_gap_s <= 0 closes them all at once."""
+        if self.close_gap_s <= 0:
+            self._close_all(tabs)
+            return
+        remaining = list(tabs)
+        while remaining:
+            tab = remaining.pop()          # LIFO: most-recent foreground first
+            try:
+                _cdp(f"/json/close/{tab['id']}")
+            except Exception as e:
+                print(f"[long] failed to close tab: {e}")
+            nxt = remaining[-1]["id"] if remaining else self.measurement_tab
+            if nxt:
+                try:
+                    _cdp(f"/json/activate/{nxt}")   # reveal the tab behind, like a real user
+                except Exception:
+                    pass
+            if remaining and self.stopped.wait(self.close_gap_s):
+                self._close_all(remaining)
+                return
 
     def _reset_cache(self):
         began = time.time() * 1000
@@ -665,11 +759,63 @@ class SiteOpener:
         with self.lock:
             self.events.append({"epochMs": began, "kind": kind, "url": "", "durS": seconds})
 
+    # ----- MULTI-TAB background tabs (load-and-sit, slow rotation) -----
+    def _bg_run(self):
+        """Open bg_count background tabs, then rotate one every bg_rotate_s."""
+        for _ in range(self.bg_count):
+            if self.stopped.is_set():
+                return
+            self._bg_open()
+        while not self.stopped.wait(self.bg_rotate_s):
+            self._bg_rotate()
+
+    def _bg_open(self):
+        with self.lock:
+            open_urls = {t["url"] for t in self.bg_tabs}
+        choices = [u for u in self.bg_urls if u not in open_urls] or self.bg_urls
+        url = random.choice(choices)
+        sent = time.time() * 1000
+        try:
+            tab = _cdp("/json/new?" + quote(url, safe=""), method="PUT")
+        except Exception as e:
+            print(f"[long] failed to open background {url}: {e}")
+            return
+        with self.lock:
+            self.bg_tabs.append({"id": tab["id"], "url": url})
+            self.bg_opens.append({"epochMs": sent, "url": url, "role": "background"})
+        # keep the measurement tab in front, like the single-target case
+        if self.measurement_tab:
+            try:
+                _cdp(f"/json/activate/{self.measurement_tab}")
+            except Exception:
+                pass
+        print(f"[long] background opened {url}")
+
+    def _bg_rotate(self):
+        with self.lock:
+            slot = self.bg_tabs.pop(0) if self.bg_tabs else None
+        if slot:
+            try:
+                _cdp(f"/json/close/{slot['id']}")
+            except Exception as e:
+                print(f"[long] background close failed: {e}")
+        if not self.stopped.is_set():
+            self._bg_open()
+
     def stop(self):
-        """Stop opening sites; returns (opens, cache-reset events)."""
+        """Stop opening sites; close background tabs. Returns (opens, events).
+        opens carries a 'role' per entry: 'target' or 'background'."""
         self.stopped.set()
         with self.lock:
-            return list(self.opens), list(self.events)
+            bg = list(self.bg_tabs); self.bg_tabs = []
+            opens = list(self.opens) + list(self.bg_opens)
+            events = list(self.events)
+        for t in bg:
+            try:
+                _cdp(f"/json/close/{t['id']}")
+            except Exception:
+                pass
+        return opens, events
 
 
 _long = {}  # long-recording id -> {"watcher": VisitWatcher, "opener": SiteOpener or None}
@@ -725,6 +871,23 @@ def long_start():
         cache_reset, settle_s = bool(data.get("cacheReset")), data.get("settleS", 0)
         if not isinstance(settle_s, (int, float)) or isinstance(settle_s, bool) or settle_s < 0:
             return jsonify({"error": "settle time must be >= 0"}), 400
+        # MULTI-TAB background tabs (optional)
+        bg_count = data.get("bgCount", 0) or 0
+        bg_urls = data.get("bgUrls") or []
+        bg_rotate_s = data.get("bgRotateS", 30)
+        if not isinstance(bg_count, int) or isinstance(bg_count, bool) or bg_count < 0:
+            return jsonify({"error": "bgCount must be an integer >= 0"}), 400
+        if bg_urls and not all(isinstance(u, str) and re.match(r"^https?://\S+$", u) for u in bg_urls):
+            return jsonify({"error": "every background site must start with http:// or https://"}), 400
+        if not isinstance(bg_rotate_s, (int, float)) or isinstance(bg_rotate_s, bool) or bg_rotate_s < 2:
+            return jsonify({"error": "bgRotateS must be >= 2"}), 400
+        # BURST (accumulate) mode: open burstSize target tabs, then close all, repeat
+        burst_size = data.get("burstSize", 1) or 1
+        if not isinstance(burst_size, int) or isinstance(burst_size, bool) or not 1 <= burst_size <= 10:
+            return jsonify({"error": "burstSize must be an integer between 1 and 10"}), 400
+        close_gap_s = data.get("closeGapS", 0) or 0
+        if not isinstance(close_gap_s, (int, float)) or isinstance(close_gap_s, bool) or close_gap_s < 0:
+            return jsonify({"error": "closeGapS must be >= 0"}), 400
         if cache_reset:
             # Start from a reset cache too, like auto mode before each trial. This
             # also checks the reset works before the recording begins.
@@ -733,7 +896,8 @@ def long_start():
             except Exception as e:
                 return jsonify({"error": str(e)}), 500
             print(f"[long] page cache reset before recording ({seconds}s)")
-        opener = SiteOpener(urls, tuple(quiet_s), open_s, cache_reset, settle_s)
+        opener = SiteOpener(urls, tuple(quiet_s), open_s, cache_reset, settle_s,
+                            bg_urls or None, bg_count, bg_rotate_s, burst_size, close_gap_s)
     try:
         watcher = VisitWatcher()
     except Exception as e:
@@ -744,7 +908,9 @@ def long_start():
     long_id = uuid.uuid4().hex
     with _long_lock:
         _long[long_id] = {"watcher": watcher, "opener": opener}
-    print("[long] watching tabs for website visits" + (f"; server will open {len(urls)} site(s)" if opener else ""))
+    print("[long] watching tabs for website visits"
+          + (f"; server will open {len(urls)} target site(s)" if opener else "")
+          + (f"; {opener.bg_count} background tab(s)" if opener and opener.bg_count else ""))
     return jsonify({"longId": long_id})
 
 
@@ -827,7 +993,9 @@ def submit():
         end = record["times"][-1] if record["times"] else math.inf
         visits, events = logged
         record["visits"] = [
-            {"t": round(v["epochMs"] - start, 1), "url": v["url"], "by": v["by"]}
+            {"t": round(v["epochMs"] - start, 1), "url": v["url"], "by": v["by"],
+             **({"role": v["role"]} if v.get("role") else {}),
+             **({"bgOpen": v["bgOpen"]} if v.get("bgOpen") is not None else {})}
             for v in visits if 0 <= v["epochMs"] - start <= end
         ]
         record["events"] = [

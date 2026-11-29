@@ -2,3 +2,7 @@
 __pycache__/
 traces*.jsonl
 **/.DS_Store
+
+# large recordings and generated profile (never commit)
+data/
+.auto_profile/
