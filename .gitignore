@@ -22,3 +22,6 @@ sers*/
 
 # 생성 문서
 FROST_*.pdf
+
+# 상세 문서는 레포에 올리지 않음(PDF로 공유)
+windows/README_WINDOWS.md
