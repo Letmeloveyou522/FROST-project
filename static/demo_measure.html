@@ -1,0 +1,102 @@
+<!doctype html>
+<!--
+  숨은 측정 페이지 — "깨끗한(신뢰성)" 모드, 발표용. localhost 전용.
+  demo_host.html / demo_music.html이 화면 밖 1px iframe으로 이걸 부른다.
+  학습과 같은 조건으로 측정을 여러 번(rounds) 반복한다: 캐시 리셋 → 잠깐 대기 →
+  10초 녹화, 2초 시점에 서버가 사이트 하나를 새 탭으로 열고 닫는다. 매 회 모델의
+  추측을 부모 페이지(점수판)로 보낸다. 결과는 로컬 서버에만 저장된다(외부 전송 없음).
+  측정용 Chrome(start_windows.ps1)에서 열어야 서버가 탭을 열 수 있다.
+-->
+<meta charset="utf-8" />
+<title>·</title>
+<script src="/attacker.js"></script>
+<script>
+  const say = (type, extra) => { try { parent.postMessage({ frost: true, type, ...extra }, "*"); } catch (e) {} };
+  const post = (p, b) => fetch(p, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b || {}) });
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  const SITES = [
+    { url: "https://www.youtube.com/", label: "youtube" },
+    { url: "https://www.google.com/", label: "google" },
+    { url: "https://chatgpt.com/", label: "chatgpt" },
+    { url: "https://www.instagram.com/", label: "instagram" },
+    { url: "https://www.coupang.com/", label: "coupang" },
+    { url: "https://map.naver.com/", label: "navermap" },
+    { url: "https://www.figma.com/", label: "figma" },
+  ];
+
+  // 측정 신호를 100칸(0.1초)으로 요약한 '구간 평균 지연시간(ms)'. bands.json(훈련 띠)과
+  // 같은 방식(2ms로 제한)이라 패널에서 바로 겹쳐 그릴 수 있다.
+  function signature(trace, times) {
+    const N = 100, BIN = 0.1, CLIP = 3.0;
+    const sum = new Float64Array(N), cnt = new Float64Array(N);
+    for (let i = 0; i < trace.length; i++) {
+      const t = times[i] / 1000;
+      if (t < 0 || t >= 10) continue;
+      const b = Math.min((t / BIN) | 0, N - 1);
+      sum[b] += Math.min(trace[i], CLIP); cnt[b]++;
+    }
+    return Array.from({ length: N }, (_, b) => cnt[b] ? +(sum[b] / cnt[b]).toFixed(3) : 0);
+  }
+
+  (async () => {
+    const q = new URLSearchParams(location.search);
+    const rounds = parseInt(q.get("rounds") || "3", 10);
+    const sizeGB = parseFloat(q.get("sizeGB")) || 30;
+    const durationMs = (parseFloat(q.get("durationSec")) || 10) * 1000;
+    const openDelayMs = (parseFloat(q.get("openSec")) || 2) * 1000;
+    const fixed = q.get("site");  // 고정 사이트 label (없으면 매 회 무작위)
+    const exclude = new Set((q.get("exclude") || "").split(",").map((s) => s.trim()).filter(Boolean));
+    const POOL = SITES.filter((s) => !exclude.has(s.label));  // 뺄 사이트 제외
+
+    // 사이트 순서를 섞어 중복 없이 돈다(rounds가 사이트 수보다 크면 다시 섞음)
+    let bag = [];
+    const nextSite = () => {
+      if (fixed) return SITES.find((s) => s.label === fixed) || SITES[0];
+      if (bag.length === 0) bag = POOL.slice().sort(() => Math.random() - 0.5);
+      return bag.pop();
+    };
+
+    let right = 0, total = 0;
+    for (let i = 1; i <= rounds; i++) {
+      const site = nextSite();
+      say("status", { msg: `(${i}/${rounds}) 캐시 리셋 + 안정화...` });
+      try { await post("/auto/reset-cache"); } catch (e) {}
+      await sleep(5000);  // 학습(auto 수집)과 같은 5초 안정화
+
+      let trialId = null, result = null;
+      say("status", { msg: `(${i}/${rounds}) 측정 중...` });
+      try {
+        result = await runAttack({
+          label: "stealth_demo", sizeGB, durationMs, preload: false,
+          session: new Date().toLocaleDateString("sv-SE"),
+          onStatus: (m) => say("status", { msg: `(${i}/${rounds}) ${m}` }),
+          onMeasureStart: () => {
+            post("/auto/trial-start", { url: site.url, openDelayMs, durationMs })
+              .then((r) => r.json()).then((r) => { trialId = r.trialId; }).catch(() => {});
+          },
+          extra: { url: site.url, openDelayMs, get autoTrialId() { return trialId; } },
+        });
+      } catch (e) {
+        say("result", { round: i, rounds, site: site.label, guess: null, error: e.message });
+        continue;
+      }
+
+      let guess = null, top = null;
+      try {
+        const r = await post("/demo/predict", { trace: result.trace, times: result.times });
+        if (r.ok) { const j = await r.json(); guess = j.guess; top = j.top; }
+        else { const j = await r.json().catch(() => ({})); say("note", { msg: j.error }); }
+      } catch (e) {}
+
+      total++;
+      const correct = guess && guess === site.label;
+      if (correct) right++;
+      say("result", {
+        round: i, rounds, site: site.label, guess, top, correct,
+        sig: signature(result.trace, result.times),
+      });
+    }
+    say("alldone", { right, total });
+  })();
+</script>

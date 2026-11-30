@@ -2,3 +2,23 @@
 __pycache__/
 traces*.jsonl
 **/.DS_Store
+
+# 측정용 Chrome 프로필(로그인 쿠키 + 30GB 측정 파일) — 절대 커밋 금지
+.auto_profile/
+
+# 로컬 세션/도구 설정
+.claude/
+
+# 데이터(각자 수집) 및 학습 산출물(각자 생성)
+data_windows/
+data/*.zip
+windows/out/
+*.joblib
+**/stealth_demo.jsonl
+**/demo_long*.jsonl
+
+# 잘못된 FROST_DATA_DIR로 생긴 찌꺼기 폴더
+sers*/
+
+# 생성 문서
+FROST_*.pdf

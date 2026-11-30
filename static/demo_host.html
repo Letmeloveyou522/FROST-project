@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<title>오늘의 집밥 — 10분 김치볶음밥 레시피</title>
+<!--
+  교육용 데모(localhost 전용): 겉보기엔 평범한 레시피 블로그다. 하지만 맨 아래 화면 밖
+  1px짜리 iframe(= 광고칸이라고 생각하면 된다) 안에서 FROST SSD 측정이 몰래 돌아간다.
+  사용자는 글만 읽지만, 그동안 다른 탭에서 어떤 사이트가 열렸는지가 측정된다.
+  주소 뒤에 ?reveal=1 을 붙이면 "지금 측정 중" 패널이 보인다(발표용). 안 붙이면 아무것도 안 보인다.
+-->
+<style>
+  body { font-family: "Malgun Gothic", system-ui, sans-serif; max-width: 680px; margin: 0 auto;
+         padding: 24px 18px 80px; color: #222; line-height: 1.7; }
+  header h1 { font-size: 26px; margin: 8px 0; }
+  .meta { color: #888; font-size: 13px; }
+  .hero { width: 100%; height: 220px; border-radius: 10px; margin: 18px 0;
+          background: linear-gradient(135deg, #ffd9a0, #ff9d6c); }
+  h2 { margin-top: 32px; border-left: 4px solid #ff9d6c; padding-left: 10px; }
+  ul, ol { padding-left: 22px; }
+  .card { background: #faf7f2; border: 1px solid #eee; border-radius: 10px; padding: 14px 18px; }
+  footer { margin-top: 48px; color: #999; font-size: 13px; border-top: 1px solid #eee; padding-top: 16px; }
+  /* 발표용 reveal 패널 */
+  #frostReveal { position: fixed; right: 16px; bottom: 16px; width: 290px; background: #111; color: #0f0;
+    font: 13px/1.5 monospace; padding: 12px 14px; border-radius: 8px; box-shadow: 0 6px 24px rgba(0,0,0,.3);
+    display: none; z-index: 9999; white-space: pre-wrap; }
+  #frostReveal b { color: #fff; }
+</style>
+</head>
+<body>
+  <header>
+    <div class="meta">집밥일기 · 2026. 11. 30. · 읽는 데 2분</div>
+    <h1>10분이면 끝! 자취생 김치볶음밥 레시피</h1>
+  </header>
+
+  <div class="hero"></div>
+
+  <p>냉장고에 김치랑 찬밥만 있으면 되는, 제가 일주일에 세 번은 해 먹는 메뉴예요.
+     핵심은 <b>김치를 먼저 충분히 볶는 것</b>과 <b>밥을 넣고 센 불에서 눌리듯 볶는 것</b> 두 가지입니다.</p>
+
+  <h2>재료 (1인분)</h2>
+  <ul>
+    <li>찬밥 1공기 (갓 지은 밥보다 찬밥이 더 고슬고슬해요)</li>
+    <li>잘 익은 김치 1컵, 김치국물 2큰술</li>
+    <li>대파 ½대, 식용유 1큰술, 참기름 약간</li>
+    <li>설탕 ½작은술, 계란 1개, 김가루</li>
+  </ul>
+
+  <h2>만드는 법</h2>
+  <ol>
+    <li>팬에 식용유를 두르고 <b>대파를 먼저 볶아</b> 파기름을 냅니다.</li>
+    <li>김치를 넣고 2~3분, 색이 진해질 때까지 충분히 볶아요. 설탕 ½작은술이 신맛을 잡아줍니다.</li>
+    <li>찬밥과 김치국물을 넣고 <b>센 불</b>에서 밥알을 눌러 펴듯 볶습니다.</li>
+    <li>불을 끄고 참기름을 두른 뒤, 계란프라이와 김가루를 올리면 끝.</li>
+  </ol>
+
+  <div class="card">
+    <b>Tip.</b> 밥이 질면 볶아지지 않고 떡져요. 찬밥을 쓰거나, 갓 지은 밥이면 5분 정도 펼쳐 식혀서 쓰세요.
+  </div>
+
+  <h2>자주 묻는 질문</h2>
+  <p><b>Q. 김치가 너무 셔요.</b> 설탕을 조금 더 넣거나, 볶기 전에 물에 살짝 헹궈 짠맛·신맛을 빼세요.<br />
+     <b>Q. 더 고소하게?</b> 마지막에 버터 한 조각을 넣어 녹이면 풍미가 확 올라갑니다.</p>
+
+  <footer>ⓒ 집밥일기 · 이 글이 도움이 되었다면 이웃추가 부탁드려요!</footer>
+
+  <!-- ↓↓↓ 겉보기엔 광고칸. 실제로는 여기서 측정이 돈다. 화면 밖 1px. ↓↓↓ -->
+  <iframe id="adslot" title="sponsored" referrerpolicy="no-referrer"
+          style="position: absolute; left: -9999px; top: 0; width: 1px; height: 1px; border: 0;"></iframe>
+
+  <!-- 발표용 점수판(?reveal=1일 때만 보임) -->
+  <script src="/demo_panel.js"></script>
+  <script>
+    // 호스트 주소의 설정(rounds, 크기 등)을 숨은 측정 iframe으로 넘긴다.
+    (function () {
+      const p = new URLSearchParams(location.search);
+      const i = new URLSearchParams();
+      i.set("rounds", p.get("rounds") || "2");
+      for (const k of ["sizeGB", "durationSec", "openSec", "site"]) if (p.get(k)) i.set(k, p.get(k));
+      document.getElementById("adslot").src = "/demo_measure.html?" + i.toString();
+    })();
+  </script>
+</body>
+</html>

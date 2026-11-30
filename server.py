@@ -24,7 +24,11 @@ app = Flask(__name__, static_folder="static", static_url_path="")
 SERVER_PORT = 8000
 
 BASE_DIR = Path(__file__).resolve().parent
-DATA_DIR = BASE_DIR / "data"
+# Where traces are saved. Override with FROST_DATA_DIR (e.g. data_windows) to
+# keep one machine's data apart from another's.
+DATA_DIR = Path(os.environ.get("FROST_DATA_DIR") or BASE_DIR / "data")
+if not DATA_DIR.is_absolute():
+    DATA_DIR = BASE_DIR / DATA_DIR
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 # Measurement metadata copied from the upload into each record
@@ -160,8 +164,11 @@ def find_browser():
     return None
 
 
-def launch_browser():
-    """Start ONE long-lived Chrome with the DevTools endpoint and open the page."""
+def launch_browser(query=""):
+    """Start ONE long-lived Chrome with the DevTools endpoint and open the page.
+
+    query: optional '?...' added to the page URL (e.g. to start a collection).
+    """
     browser = find_browser()
     if not browser:
         print("[auto] no Chrome/Edge/Chromium found; set FROST_BROWSER")
@@ -173,7 +180,7 @@ def launch_browser():
             f"--remote-debugging-port={CDP_PORT}",
             "--no-first-run",
             "--no-default-browser-check",
-            f"http://localhost:{SERVER_PORT}/",
+            f"http://localhost:{SERVER_PORT}/{query}",
         ],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
@@ -230,7 +237,10 @@ SUDO_HINT = (
 def _cache_reset_cmd():
     override = os.environ.get("FROST_CACHE_CMD")
     if override:
-        return shlex.split(override, posix=not sys.platform.startswith("win"))
+        if sys.platform.startswith("win"):
+            # posix=False keeps the quotes around a quoted path; drop them
+            return [t.strip('"') for t in shlex.split(override, posix=False)]
+        return shlex.split(override)
     if sys.platform == "darwin":
         return ["sudo", "-n", "/usr/sbin/purge"]
     if sys.platform.startswith("linux"):
@@ -792,6 +802,36 @@ def index():
     return app.send_static_file("index.html")
 
 
+@app.route("/demo/predict", methods=["POST"])
+def demo_predict():
+    """Guess the site for one trace, for the hidden-iframe demo (demo_measure.html).
+
+    Lazy-imports numpy/joblib so the server still runs without them when the
+    demo is not used. Needs windows/out/model.joblib (python windows/train.py).
+    """
+    data = request.get_json(silent=True) or {}
+    trace, times = data.get("trace"), data.get("times")
+    if not isinstance(trace, list) or not isinstance(times, list) or not trace:
+        return jsonify({"error": "need trace and times"}), 400
+    try:
+        import numpy as np
+        import joblib
+        sys.path.insert(0, str(BASE_DIR / "windows"))
+        from frost_features import features
+
+        saved = joblib.load(BASE_DIR / "windows" / "out" / "model.joblib")
+        model = saved["model"]
+        x = features(np.asarray(trace, float), np.asarray(times, float) / 1000)
+        p = model.predict_proba(x[None])[0]
+        order = np.argsort(-p)
+        top = [{"site": str(model.classes_[i]), "p": float(p[i])} for i in order[:3]]
+        return jsonify({"guess": top[0]["site"], "top": top})
+    except FileNotFoundError:
+        return jsonify({"error": "no model yet; run python windows/train.py"}), 404
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
 @app.route("/submit", methods=["POST"])
 def submit():
     data = request.get_json(silent=True)
@@ -863,14 +903,31 @@ if __name__ == "__main__":
         action="store_true",
         help="start the measurement Chrome (with DevTools endpoint) and open the page",
     )
+    parser.add_argument(
+        "--autostart-rounds",
+        type=int,
+        default=None,
+        help="with --launch-browser: start the multi-site collection with this many rounds as soon as the page opens",
+    )
+    parser.add_argument(
+        "--open-page",
+        default=None,
+        help="with --launch-browser: open this page/query instead of the index (e.g. demo_music.html?reveal=1)",
+    )
     args = parser.parse_args()
 
     print(f"Server running at http://localhost:{SERVER_PORT}")
     print(f"Trace directory: {DATA_DIR}")
 
     if args.launch_browser:
+        if args.open_page:
+            page = args.open_page
+        elif args.autostart_rounds:
+            page = f"?auto=multi&rounds={args.autostart_rounds}"
+        else:
+            page = ""
         # Give Flask a moment to start before Chrome loads the page
-        threading.Timer(1.0, launch_browser).start()
+        threading.Timer(1.0, launch_browser, args=[page]).start()
 
     app.run(
         port=SERVER_PORT,
@@ -878,4 +935,7 @@ if __name__ == "__main__":
         # The reloader would restart the server (and kill running trials)
         # whenever a file changes during a long collection run.
         use_reloader=False,
+        # Serve requests concurrently so one slow request (e.g. a cache reset)
+        # or a stalled client never blocks the whole server.
+        threaded=True,
     )

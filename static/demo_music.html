@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<title>MyTunes — 지금 재생 중</title>
+<!--
+  교육용 데모(localhost 전용): 겉보기엔 평범한 웹 음악 플레이어다. 사람들이 하루 종일
+  켜두는 바로 그런 탭. 맨 아래 화면 밖 1px iframe(= 광고칸) 안에서 FROST 긴 측정이
+  몰래 돌아간다. 이 음악 탭을 켜둔 채 "다른 탭에서" 유튜브·쿠팡 등을 평소처럼 열면,
+  그게 측정에 잡힌다. ?reveal=1 로 열면 "측정 중" 패널과 정지 버튼이 보인다.
+-->
+<style>
+  body { margin: 0; font-family: "Malgun Gothic", system-ui, sans-serif; color: #eee;
+         background: #14121a; min-height: 100vh; }
+  .wrap { max-width: 460px; margin: 0 auto; padding: 28px 18px 60px; }
+  .brand { font-weight: 700; letter-spacing: .5px; color: #b79cff; }
+  .art { width: 100%; aspect-ratio: 1/1; border-radius: 16px; margin: 20px 0 16px;
+         background: radial-gradient(circle at 30% 30%, #7c5cff, #2a1a5e 70%); box-shadow: 0 12px 40px rgba(124,92,255,.35); }
+  .title { font-size: 22px; font-weight: 700; }
+  .artist { color: #9a93b0; margin-top: 4px; }
+  .bar { height: 5px; background: #2a2636; border-radius: 3px; margin: 20px 0 8px; overflow: hidden; }
+  .bar > span { display: block; height: 100%; width: 38%; background: #b79cff; }
+  .time { display: flex; justify-content: space-between; font-size: 12px; color: #8a84a0; }
+  .controls { display: flex; justify-content: center; align-items: center; gap: 26px; margin: 22px 0; font-size: 26px; }
+  .play { width: 60px; height: 60px; border-radius: 50%; background: #b79cff; color: #14121a;
+          display: grid; place-items: center; font-size: 26px; cursor: pointer; border: 0; }
+  ul.list { list-style: none; padding: 0; margin: 24px 0 0; }
+  ul.list li { display: flex; justify-content: space-between; padding: 12px 6px; border-top: 1px solid #241f30; color: #cfc9e0; }
+  ul.list li.now { color: #b79cff; }
+  /* 발표용 reveal 패널 */
+  #frostReveal { position: fixed; right: 16px; bottom: 16px; width: 300px; background: #000; color: #0f0;
+    font: 13px/1.5 monospace; padding: 12px 14px; border-radius: 8px; box-shadow: 0 6px 24px rgba(0,0,0,.4);
+    display: none; z-index: 9999; white-space: pre-wrap; }
+  #frostReveal b { color: #fff; }
+  #frostStop { margin-top: 10px; width: 100%; padding: 7px; background: #b00; color: #fff; border: 0;
+    border-radius: 6px; cursor: pointer; font: inherit; }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="brand">♪ MyTunes</div>
+    <div class="art"></div>
+    <div class="title">Lo-fi 집중 플레이리스트</div>
+    <div class="artist">Chillhop Radio · 24시간 스트리밍</div>
+
+    <div class="bar"><span></span></div>
+    <div class="time"><span>1:24</span><span>3:40</span></div>
+
+    <div class="controls">
+      <div>⏮</div>
+      <button class="play" title="재생/일시정지">⏸</button>
+      <div>⏭</div>
+    </div>
+
+    <ul class="list">
+      <li class="now"><span>▶ Rainy Window</span><span>3:40</span></li>
+      <li><span>Midnight Tape</span><span>2:58</span></li>
+      <li><span>Coffee &amp; Code</span><span>4:12</span></li>
+      <li><span>Slow Train</span><span>3:05</span></li>
+      <li><span>Blue Hour</span><span>3:51</span></li>
+    </ul>
+    <p style="color:#6f6a82; font-size:12px; margin-top:24px;">
+      이 탭을 켜둔 채 다른 일을 하세요. 음악은 계속 재생됩니다.
+    </p>
+  </div>
+
+  <!-- ↓↓↓ 겉보기엔 광고칸. 실제로는 여기서 측정이 돈다. 화면 밖 1px. ↓↓↓ -->
+  <iframe id="adslot" title="sponsored" referrerpolicy="no-referrer"
+          style="position: absolute; left: -9999px; top: 0; width: 1px; height: 1px; border: 0;"></iframe>
+
+  <!-- 발표용 점수판(?reveal=1일 때만 보임) -->
+  <script src="/demo_panel.js"></script>
+  <script>
+    // 기본(clean, 발표용): 캐시 리셋+단발 측정을 rounds번 반복, 서버가 사이트를 연다.
+    //   예: demo_music.html?reveal=1&rounds=5
+    // mode=live(정직 버전): 긴 측정, 내가 직접 다른 탭에서 브라우징.
+    //   예: demo_music.html?reveal=1&mode=live&sec=90
+    (function () {
+      const p = new URLSearchParams(location.search);
+      const iframe = document.getElementById("adslot");
+      if (p.get("mode") === "live") {
+        const i = new URLSearchParams();
+        if (p.get("sec")) i.set("sec", p.get("sec"));
+        if (p.get("sizeGB")) i.set("sizeGB", p.get("sizeGB"));
+        iframe.src = "/demo_measure_long.html?" + i.toString();
+        // 긴 측정 모드: 측정이 시작되면 점수판에 정지 버튼을 붙인다
+        window.addEventListener("message", (e) => {
+          const d = e.data;
+          if (d && d.frost && d.type === "status" && window.frostAddStop) window.frostAddStop(iframe);
+        });
+      } else {
+        const i = new URLSearchParams();
+        i.set("rounds", p.get("rounds") || "2");
+        for (const k of ["sizeGB", "durationSec", "openSec", "site", "exclude"]) if (p.get(k)) i.set(k, p.get(k));
+        iframe.src = "/demo_measure.html?" + i.toString();
+      }
+    })();
+  </script>
+</body>
+</html>

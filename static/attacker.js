@@ -34,12 +34,24 @@ function runAttack({ label, sizeGB, durationMs, preload, session, onStatus, onMe
         worker.terminate();
         onStatus("Uploading...");
         try {
-          const res = await fetch("/submit", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
+          // A network error ("Failed to fetch") never reached the server, so
+          // it is safe to send again; a few retries keep a long collection
+          // from stopping on one hiccup. Server errors (400) are not retried.
+          const post = async (body) => {
+            for (let attempt = 1; ; attempt++) {
+              try {
+                return await fetch("/submit", { method: "POST", headers: { "Content-Type": "application/json" }, body });
+              } catch (err) {
+                if (attempt >= 4) throw err;
+                onStatus(`Upload failed (${err.message}), retrying ${attempt}/3...`);
+                await new Promise((r) => setTimeout(r, 2000 * attempt));
+              }
+            }
+          };
+          const res = await post(
             // [수정] 측정 조건과 브라우저 정보를 함께 보낸다.
             // userAgent는 같은 기기·브라우저에서 모은 데이터인지 구분하는 데 쓴다.
-            body: JSON.stringify({
+            JSON.stringify({
               label: msg.label,
               trace: msg.trace,
               times: msg.times,
@@ -53,7 +65,7 @@ function runAttack({ label, sizeGB, durationMs, preload, session, onStatus, onMe
               userAgent: navigator.userAgent,
               ...(extra || {}),
             }),
-          });
+          );
           const result = await res.json();
           // [수정] 서버가 400을 돌려주면 (잘못된 데이터) 에러로 처리해서 화면에 보여준다.
           if (!res.ok) throw new Error(result.error || "upload failed");
@@ -65,7 +77,7 @@ function runAttack({ label, sizeGB, durationMs, preload, session, onStatus, onMe
             `Done. Saved ${result.samples} samples under label "${msg.label}". ` +
             `File ${gb} GB, preload ${msg.preload ? "on" : "off"}, ${ramPct}% of reads from RAM.`
           );
-          resolve({ trace: msg.trace, ...result });  // result: server reply (samples, visits)
+          resolve({ trace: msg.trace, times: msg.times, ...result });  // result: server reply (samples, visits)
         } catch (err) {
           reject(err);
         }

@@ -34,7 +34,7 @@
   <label>
     File size (GB)
     <!-- [수정] 기본값 10 → 20. 16GB RAM 기기에서 10GB면 캐시에 다 들어가서 신호가 안 나온다. -->
-    <input id="sizeGB" type="number" value="20" />
+    <input id="sizeGB" type="number" value="30" />
   </label>
 
   <label>
@@ -87,6 +87,29 @@
 
   <button id="autoBtn">Start Auto Collection</button>
   <button id="stopBtn" disabled>Stop</button>
+
+  <h3 style="margin-top: 32px;">Multi-site auto collection</h3>
+  <p style="font-size: 13px; color: #555;">
+    Like auto collection, but for many sites at once. One line per site:
+    <code>label link</code>; a line with only a label (e.g. <code>idle</code>)
+    records with no site opened. Each round records every site once, in a new
+    random order, so all sites are collected under the same conditions over
+    time. Uses the size, duration, open time, buffer and cache-reset settings
+    above. Stop ends it after the current trial.
+  </p>
+  <textarea id="multiSites" rows="9" style="width: 100%; box-sizing: border-box; font-family: monospace; font-size: 13px;">idle
+youtube https://www.youtube.com/
+google https://www.google.com/
+chatgpt https://chatgpt.com/
+instagram https://www.instagram.com/
+coupang https://www.coupang.com/
+navermap https://map.naver.com/
+figma https://www.figma.com/</textarea>
+  <label>
+    Rounds (trials per site)
+    <input id="multiRounds" type="number" value="60" min="1" />
+  </label>
+  <button id="multiBtn">Start Multi-site Collection</button>
 
   <h3 style="margin-top: 32px;">Long recording with visit log</h3>
   <p style="font-size: 13px; color: #555;">
@@ -205,6 +228,71 @@ https://www.youtube.com/</textarea>
         tick();
       });
 
+    // One auto-mode trial: reset the page cache, settle, record, and (if url is
+    // set) have the server open the link openDelayMs after recording starts.
+    // Returns false if Stop was pressed before recording started.
+    async function runAutoTrial({ label, url, session, sizeGB, durationMs, preload, openDelayMs,
+                                  bufferMs, cacheReset, trial, trials, prefix, statusEl }) {
+      let trialIdPromise = null;
+      let currentTrialId = null;
+      let openError = null;
+
+      // Restore page-cache state, then let the system settle
+      if (cacheReset) {
+        statusEl.textContent = `${prefix}Resetting page cache...`;
+        const r = await postJSON("/auto/reset-cache");
+        if (!r.ok) throw new Error((await r.json()).error || "page-cache reset failed");
+      }
+      if (bufferMs > 0) {
+        statusEl.textContent = `${prefix}Settling for ${bufferMs / 1000}s...`;
+        await sleep(bufferMs);
+      }
+      if (stopRequested) return false;
+
+      try {
+        await runAttack({
+          label,
+          sizeGB,
+          durationMs,
+          preload,
+          session,
+          onStatus: (msg) => { statusEl.textContent = prefix + msg; },
+          // Fired the instant recording starts; the server opens the
+          // link exactly openDelayMs later and closes it at durationMs.
+          onMeasureStart: url
+            ? () => {
+                trialIdPromise = postJSON("/auto/trial-start", { url, openDelayMs, durationMs })
+                  .then((r) => r.json())
+                  .then((r) => {
+                    if (r.error) throw new Error(r.error);
+                    currentTrialId = r.trialId;
+                    return r.trialId;
+                  })
+                  .catch((e) => { openError = e; return null; });
+              }
+            : null,
+          // The getter is read at upload time (after recording), so the
+          // server can attach its measured open/close times to this trace.
+          extra: {
+            trial,
+            trials,
+            url: url || null,
+            openDelayMs: url ? openDelayMs : null,
+            bufferMs,
+            cacheReset,
+            get autoTrialId() { return currentTrialId; },
+          },
+        });
+      } finally {
+        if (trialIdPromise) {
+          const id = await trialIdPromise;
+          if (id) await postJSON("/auto/trial-end", { trialId: id });
+        }
+      }
+      if (openError) throw new Error("Could not open link: " + openError.message);
+      return true;
+    }
+
     // Stops after the current trial; its tab still closes on schedule, so the
     // trace being recorded is not cut short.
     document.getElementById("stopBtn").addEventListener("click", () => {
@@ -250,64 +338,11 @@ https://www.youtube.com/</textarea>
       let done = 0;
       try {
         for (let i = 1; i <= trials && !stopRequested; i++) {
-          const prefix = `[Trial ${i}/${trials}] `;
-          let trialIdPromise = null;
-          let currentTrialId = null;
-          let openError = null;
-
-          // Restore page-cache state, then let the system settle
-          if (cacheReset) {
-            statusEl.textContent = `${prefix}Resetting page cache...`;
-            const r = await postJSON("/auto/reset-cache");
-            if (!r.ok) throw new Error((await r.json()).error || "page-cache reset failed");
-          }
-          if (bufferMs > 0) {
-            statusEl.textContent = `${prefix}Settling for ${bufferMs / 1000}s...`;
-            await sleep(bufferMs);
-          }
-          if (stopRequested) break;
-
-          try {
-            await runAttack({
-              label,
-              sizeGB,
-              durationMs,
-              preload,
-              session,
-              onStatus: (msg) => { statusEl.textContent = prefix + msg; },
-              // Fired the instant recording starts; the server opens the
-              // link exactly openDelayMs later and closes it at durationMs.
-              onMeasureStart: url
-                ? () => {
-                    trialIdPromise = postJSON("/auto/trial-start", { url, openDelayMs, durationMs })
-                      .then((r) => r.json())
-                      .then((r) => {
-                        if (r.error) throw new Error(r.error);
-                        currentTrialId = r.trialId;
-                        return r.trialId;
-                      })
-                      .catch((e) => { openError = e; return null; });
-                  }
-                : null,
-              // The getter is read at upload time (after recording), so the
-              // server can attach its measured open/close times to this trace.
-              extra: {
-                trial: i,
-                trials,
-                url: url || null,
-                openDelayMs: url ? openDelayMs : null,
-                bufferMs,
-                cacheReset,
-                get autoTrialId() { return currentTrialId; },
-              },
-            });
-          } finally {
-            if (trialIdPromise) {
-              const id = await trialIdPromise;
-              if (id) await postJSON("/auto/trial-end", { trialId: id });
-            }
-          }
-          if (openError) throw new Error("Could not open link: " + openError.message);
+          const ran = await runAutoTrial({
+            label, url, session, sizeGB, durationMs, preload, openDelayMs, bufferMs, cacheReset,
+            trial: i, trials, prefix: `[Trial ${i}/${trials}] `, statusEl,
+          });
+          if (!ran) break;
           done = i;
         }
         statusEl.textContent = stopRequested
@@ -322,6 +357,114 @@ https://www.youtube.com/</textarea>
         document.getElementById("stopBtn").disabled = true;
       }
     });
+
+    // ---------------- Multi-site auto collection ----------------
+    document.getElementById("multiBtn").addEventListener("click", async () => {
+      const session = document.getElementById("session").value || "unsessioned";
+      const sizeGB = parseFloat(document.getElementById("sizeGB").value);
+      const durationMs = parseFloat(document.getElementById("durationSec").value) * 1000;
+      const preload = document.getElementById("preload").checked;
+      const openDelayMs = parseFloat(document.getElementById("autoOpenDelay").value) * 1000;
+      const bufferMs = parseFloat(document.getElementById("autoBuffer").value) * 1000;
+      const cacheReset = document.getElementById("autoCacheReset").checked;
+      const rounds = parseInt(document.getElementById("multiRounds").value, 10);
+      const statusEl = document.getElementById("status");
+
+      // "label link" or just "label" (no site opened) per line
+      const sites = [];
+      for (const line of document.getElementById("multiSites").value.split("\n")) {
+        const parts = line.trim().split(/\s+/).filter(Boolean);
+        if (parts.length === 0) continue;
+        const [label, url = ""] = parts;
+        if (parts.length > 2 || !/^[A-Za-z0-9_-]+$/.test(label) || (url && !/^https?:\/\//.test(url))) {
+          statusEl.textContent = `Bad line: "${line.trim()}". Use: label https://...`;
+          return;
+        }
+        sites.push({ label, url });
+      }
+      if (sites.length === 0) { statusEl.textContent = "List at least one site"; return; }
+      if (!(rounds > 0)) { statusEl.textContent = "Rounds must be at least 1"; return; }
+      if (!(bufferMs >= 0)) { statusEl.textContent = "Buffer must be >= 0"; return; }
+      if (sites.some((s) => s.url)) {
+        if (!(openDelayMs >= 0) || openDelayMs >= durationMs) {
+          statusEl.textContent = "Open time must be >= 0 and shorter than the duration"; return;
+        }
+        const cfg = await (await fetch("/auto/config")).json();
+        if (!cfg.cdp || !cfg.measurementTab) {
+          statusEl.textContent =
+            "This page is not open in the measurement browser, so the server cannot open/close tabs in it.\n" +
+            "Start it with windows\\start_windows.ps1 (or python server.py --launch-browser)\n" +
+            "and use the page in the Chrome window that opens.";
+          return;
+        }
+      }
+
+      stopRequested = false;
+      const buttons = ["runBtn", "autoBtn", "multiBtn", "longStartBtn"].map((id) => document.getElementById(id));
+      buttons.forEach((b) => (b.disabled = true));
+      document.getElementById("stopBtn").disabled = false;
+
+      const total = rounds * sites.length;
+      const t0 = Date.now();
+      let done = 0;
+      try {
+        for (let round = 1; round <= rounds && !stopRequested; round++) {
+          // new random order every round (Fisher-Yates)
+          const order = sites.slice();
+          for (let i = order.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [order[i], order[j]] = [order[j], order[i]];
+          }
+          for (const { label, url } of order) {
+            if (stopRequested) break;
+            const left = done > 0 ? ((Date.now() - t0) / done) * (total - done) / 60000 : null;
+            const prefix = `[Round ${round}/${rounds} | ${label} | ${done}/${total} done` +
+              (left !== null ? `, ~${left.toFixed(0)} min left` : "") + "] ";
+            const ran = await runAutoTrial({
+              label, url, session, sizeGB, durationMs, preload, openDelayMs, bufferMs, cacheReset,
+              trial: round, trials: rounds, prefix, statusEl,
+            });
+            if (!ran) break;
+            done++;
+          }
+        }
+        statusEl.textContent = stopRequested
+          ? `Stopped after ${done}/${total} trials.`
+          : `Multi-site collection finished: ${done}/${total} trials saved.`;
+      } catch (e) {
+        statusEl.textContent = `Error after ${done}/${total} trials: ${e.message}`;
+        console.error(e);
+        await postJSON("/auto/stop");
+      } finally {
+        buttons.forEach((b) => (b.disabled = false));
+        document.getElementById("stopBtn").disabled = true;
+      }
+    });
+
+    // ?auto=multi&rounds=N (server.py --autostart-rounds N): start the
+    // multi-site collection right away with the page's default settings
+    // (preload off). The query is removed first, so a reload never restarts it.
+    {
+      const q = new URLSearchParams(location.search);
+      if (q.get("auto") === "multi") {
+        history.replaceState(null, "", location.pathname);
+        const rounds = parseInt(q.get("rounds"), 10);
+        if (rounds > 0) document.getElementById("multiRounds").value = rounds;
+        document.getElementById("preload").checked = false;
+        document.getElementById("autoCacheReset").checked = true;
+        // Wait until the server sees this tab through DevTools, then start
+        (async () => {
+          for (let i = 0; i < 30; i++) {
+            try {
+              const cfg = await (await fetch("/auto/config")).json();
+              if (cfg.cdp && cfg.measurementTab) break;
+            } catch (e) { /* server still starting */ }
+            await new Promise((r) => setTimeout(r, 1000));
+          }
+          document.getElementById("multiBtn").click();
+        })();
+      }
+    }
 
     // ---------------- Long recording with visit log ----------------
     // The worker's read loop never yields, so Stop reaches it through shared
