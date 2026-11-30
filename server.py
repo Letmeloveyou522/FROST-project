@@ -819,15 +819,21 @@ def demo_predict():
         sys.path.insert(0, str(BASE_DIR / "windows"))
         from frost_features import features
 
+        # 팀원이 어떤 형식으로 저장했든 받는다:
+        #  - train.py 형식: {"model": clf, ...}
+        #  - 분류기만 저장: clf  (predict_proba + classes_ 있으면 됨)
         saved = joblib.load(BASE_DIR / "windows" / "out" / "model.joblib")
-        model = saved["model"]
+        model = saved["model"] if isinstance(saved, dict) and "model" in saved else saved
+        if not hasattr(model, "predict_proba") or not hasattr(model, "classes_"):
+            return jsonify({"error": "이 모델은 predict_proba/classes_가 없습니다. "
+                                     "flat(VotingClassifier 등) 모델로 저장하세요."}), 400
         x = features(np.asarray(trace, float), np.asarray(times, float) / 1000)
         p = model.predict_proba(x[None])[0]
         order = np.argsort(-p)
         top = [{"site": str(model.classes_[i]), "p": float(p[i])} for i in order[:3]]
         return jsonify({"guess": top[0]["site"], "top": top})
     except FileNotFoundError:
-        return jsonify({"error": "no model yet; run python windows/train.py"}), 404
+        return jsonify({"error": "windows/out/model.joblib 없음 — 자기 모델 파일을 거기 두세요"}), 404
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 
