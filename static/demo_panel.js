@@ -15,45 +15,64 @@
   fetch("/bands.json").then((r) => r.json()).then((d) => { BANDS = d.sites; BINS = d.bins || 100; }).catch(() => {});
 
   const css = `
-  #frostPanel{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);width:min(980px,98vw);
-    background:#0b0b10;color:#eaeaea;border:1px solid #2a2a3a;border-radius:14px;
-    box-shadow:0 18px 60px rgba(0,0,0,.6);font-family:system-ui,"Malgun Gothic",sans-serif;z-index:99999;overflow:hidden}
-  #frostPanel .hd{display:flex;align-items:center;gap:8px;padding:12px 18px;background:#14141c;border-bottom:1px solid #2a2a3a}
-  #frostPanel .dot{width:10px;height:10px;border-radius:50%;background:#ff4d4d;box-shadow:0 0 10px #ff4d4d;animation:fp 1s infinite}
-  @keyframes fp{50%{opacity:.3}}
-  #frostPanel .hd b{font-size:16px}
-  #frostPanel .hd .lg{margin-left:auto;font-size:12px;color:#9aa}
-  #frostPanel .hd .sw{display:inline-block;width:18px;height:0;border-top:3px solid;vertical-align:middle;margin:0 4px}
-  #frostPanel .st{padding:9px 18px;font:13px/1.4 monospace;color:#9aa;border-bottom:1px solid #1d1d28;min-height:18px}
-  #frostPanel .rows{max-height:68vh;overflow:auto;padding:4px 0}
-  #frostPanel .rb{padding:12px 16px;border-bottom:1px solid #16161f}
-  #frostPanel .rb .rh{font-size:15px;margin:0 4px 8px}
-  #frostPanel .rb .rh b{color:#fff}
-  #frostPanel .rh .tag{margin-left:8px;padding:2px 10px;border-radius:999px;font-size:12px;font-weight:700}
-  #frostPanel .tag.ok{background:#1f7a3d;color:#dfffe9}
-  #frostPanel .tag.t3{background:#8a6d12;color:#fff6d8}
-  #frostPanel .tag.no{background:#8a2020;color:#ffdede}
-  #frostPanel .charts{display:flex;gap:12px;align-items:flex-end;flex-wrap:nowrap}
-  #frostPanel .ch{background:#07070b;border:1px solid #20202c;border-radius:10px;padding:8px 8px 4px;min-width:0}
+  @font-face{font-family:'GoodNeighbor';
+    src:url('https://cdn.jsdelivr.net/gh/projectnoonnu/noonfonts_11-01@1.0/GoodNeighbors-Good-Neighbors-Regular.woff2') format('woff2');
+    font-weight:400;font-display:swap}
+  body.frostReveal{padding-right:58vw!important;box-sizing:border-box;
+    font-family:'GoodNeighbor',system-ui,"Malgun Gothic",sans-serif;background:#F5F5DC!important;color:#5a3a28!important}
+  body.frostReveal .wrap{color:#5a3a28}
+  body.frostReveal .brand{color:#E35336}
+  body.frostReveal .title{color:#5a3a28}
+  body.frostReveal .artist{color:#a07a5a}
+  body.frostReveal .art{background:radial-gradient(circle at 30% 30%,#F4A460,#E35336 72%)!important;box-shadow:none!important}
+  body.frostReveal .bar{background:#ece3cf}
+  body.frostReveal .bar>span{background:#E35336}
+  body.frostReveal .time{color:#b09a7a}
+  body.frostReveal .play{background:#E35336;color:#fff;box-shadow:none}
+  body.frostReveal ul.list li{border-top-color:#e6dcc4;color:#7a5a40}
+  body.frostReveal ul.list li.now{color:#E35336}
+  #frostPanel{position:fixed;right:0;top:0;bottom:0;width:58vw;display:flex;flex-direction:column;
+    background:#FBF7EC;color:#5a3a28;border-left:1px solid rgba(160,82,45,.2);
+    box-shadow:-18px 0 44px rgba(160,82,45,.07);font-family:'GoodNeighbor',system-ui,"Malgun Gothic",sans-serif;z-index:99999;overflow:hidden}
+  #frostPanel .hd{display:flex;align-items:center;gap:10px;padding:18px 24px;border-bottom:1px solid rgba(160,82,45,.14)}
+  #frostPanel .dot{width:7px;height:7px;border-radius:50%;background:#E35336;animation:fp 1.8s infinite}
+  @keyframes fp{50%{opacity:.35}}
+  #frostPanel .hd b{font-size:19px;letter-spacing:.5px;color:#A0522D;font-weight:400}
+  #frostPanel .hd .lg{margin-left:auto;font-size:12px;color:#b09a7a}
+  #frostPanel .hd .sw{display:inline-block;width:16px;height:0;border-top:3px solid;vertical-align:middle;margin:0 4px;border-radius:2px}
+  #frostPanel .st{padding:12px 24px;font:14px/1.5 'GoodNeighbor',system-ui,sans-serif;color:#a07a5a;border-bottom:1px solid rgba(160,82,45,.1);min-height:18px}
+  #frostPanel .rows{flex:1 1 auto;min-height:0;overflow:auto;padding:6px 0;scrollbar-width:thin;scrollbar-color:#d98841 transparent}
+  #frostPanel .rows::-webkit-scrollbar{width:8px}
+  #frostPanel .rows::-webkit-scrollbar-track{background:transparent}
+  #frostPanel .rows::-webkit-scrollbar-thumb{background:#d98841;border-radius:999px;border:2px solid transparent;background-clip:padding-box}
+  #frostPanel .rows::-webkit-scrollbar-thumb:hover{background:#E35336;background-clip:padding-box}
+  #frostPanel .rb{padding:18px 22px;border-bottom:1px solid rgba(160,82,45,.1)}
+  #frostPanel .rb .rh{font-size:16px;margin:0 4px 13px;color:#7a5038;font-weight:400}
+  #frostPanel .rb .rh b{color:#A0522D}
+  #frostPanel .charts{display:flex;gap:16px;align-items:flex-end;flex-wrap:nowrap}
+  #frostPanel .ch{background:#fff;border:1px solid rgba(160,82,45,.15);border-radius:12px;padding:13px 13px 8px;min-width:0}
   #frostPanel .ch1{flex:1.8}  #frostPanel .ch2{flex:1.25}  #frostPanel .ch3{flex:1}
-  #frostPanel .ch.hit{border-color:#2bbf5a;box-shadow:0 0 0 2px #2bbf5a inset}
-  #frostPanel .ct{font-size:14px;font-weight:700;margin:2px 4px 4px;color:#cdd;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  #frostPanel .ch1 .ct{font-size:16px}
-  #frostPanel .ch.hit .ct{color:#5ad17a}
-  #frostPanel svg{display:block;width:100%;height:auto}
-  #frostPanel .ft{padding:14px 18px;font-size:18px;font-weight:700;text-align:center;background:#14141c;border-top:1px solid #2a2a3a}
-  #frostPanel button{margin:0 18px 14px;width:calc(100% - 36px);padding:9px;border:0;border-radius:8px;background:#b22;color:#fff;font:inherit;cursor:pointer}
+  #frostPanel .ch.hit{border-color:#5BA86E;box-shadow:0 0 0 1px #5BA86E inset}
+  #frostPanel .ch.hit .ct{color:#4a9d5f}
+  #frostPanel .ct{font-size:15px;font-weight:400;margin:2px 4px 7px;color:#8a5a3a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #frostPanel .ch1 .ct{font-size:17px;color:#A0522D}
+  #frostPanel svg{display:block;width:100%;height:auto;border-radius:6px}
+  #frostPanel .ft{padding:18px 24px;font-size:18px;font-weight:400;text-align:center;color:#A0522D;border-top:1px solid rgba(160,82,45,.14)}
+  #frostPanel button{margin:0 22px 18px;width:calc(100% - 44px);padding:11px;border:1px solid #E35336;border-radius:10px;
+    background:#E35336;color:#fff;font:inherit;cursor:pointer;transition:background .2s}
+  #frostPanel button:hover{background:#c9442b}
   `;
   const style = document.createElement("style"); style.textContent = css; document.head.appendChild(style);
 
   const el = document.createElement("div");
   el.id = "frostPanel";
   el.innerHTML = `<div class="hd"><span class="dot"></span><b>숨은 측정 → Top-3</b>
-      <span class="lg"><span class="sw" style="border-color:#2b6cff"></span>훈련 범위
-        <span class="sw" style="border-color:#ff7a00"></span>측정
-        <span class="sw" style="border-color:#ff3b3b"></span>범위 벗어남</span></div>
+      <span class="lg"><span class="sw" style="border-color:#F4A460"></span>훈련 범위
+        <span class="sw" style="border-color:#E35336"></span>측정
+        <span class="sw" style="border-color:#A0522D"></span>범위 벗어남</span></div>
     <div class="st" id="fpSt">준비 중...</div><div class="rows" id="fpRows"></div><div class="ft" id="fpFt" style="display:none"></div>`;
   document.body.appendChild(el);
+  document.body.classList.add("frostReveal");
   const st = el.querySelector("#fpSt"), rows = el.querySelector("#fpRows"), ft = el.querySelector("#fpFt");
   let n = 0, top1 = 0, top3 = 0;
 
@@ -68,8 +87,8 @@
     if (b) {
       const up = b.hi.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`);
       const dn = b.lo.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).reverse();
-      band = `<polygon points="${up.concat(dn).join(" ")}" fill="#2b6cff" fill-opacity="0.18"/>
-              <polyline points="${b.med.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ")}" fill="none" stroke="#2b6cff" stroke-width="1.3"/>`;
+      band = `<polygon points="${up.concat(dn).join(" ")}" fill="#F4A460" fill-opacity="0.28"/>
+              <polyline points="${b.med.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ")}" fill="none" stroke="#d98841" stroke-width="1.3"/>`;
       if (meas) {  // 측정이 띠를 벗어난 구간: 띠 경계 -> 측정값까지 빨강
         const segs = [];
         for (let i = 0; i < meas.length; i++) {
@@ -77,19 +96,19 @@
           if (m > b.hi[i] + 0.002) segs.push(`M${x(i).toFixed(1)},${y(b.hi[i]).toFixed(1)}L${x(i).toFixed(1)},${y(m).toFixed(1)}`);
           else if (m < b.lo[i] - 0.002) segs.push(`M${x(i).toFixed(1)},${y(b.lo[i]).toFixed(1)}L${x(i).toFixed(1)},${y(m).toFixed(1)}`);
         }
-        if (segs.length) misfit = `<path d="${segs.join("")}" stroke="#ff3b3b" stroke-width="1.3" opacity="0.75"/>`;
+        if (segs.length) misfit = `<path d="${segs.join("")}" stroke="#A0522D" stroke-width="1.3" opacity="0.8"/>`;
       }
     }
     const mpts = meas ? meas.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ") : "";
     const ticks = [1, 2, 3].map((v) =>
-      `<line x1="${pad}" y1="${y(v)}" x2="${W - pad}" y2="${y(v)}" stroke="#1c1c26"/>
-       <text x="2" y="${y(v) + 3}" fill="#555" font-size="8">${v}</text>`).join("");
+      `<line x1="${pad}" y1="${y(v)}" x2="${W - pad}" y2="${y(v)}" stroke="#efe3d0"/>
+       <text x="2" y="${y(v) + 3}" fill="#c0a27e" font-size="8">${v}</text>`).join("");
     return `<svg viewBox="0 0 ${W} ${H}">
-      <rect x="0" y="0" width="${W}" height="${H}" fill="#07070b"/>${ticks}
-      <line x1="${open}" y1="${pad}" x2="${open}" y2="${H - pad}" stroke="#777" stroke-dasharray="2 2"/>
-      <text x="${open + 2}" y="${pad + 8}" fill="#999" font-size="8">2초(열림)</text>
+      <rect x="0" y="0" width="${W}" height="${H}" fill="#fffdf7"/>${ticks}
+      <line x1="${open}" y1="${pad}" x2="${open}" y2="${H - pad}" stroke="#d8c3a0" stroke-dasharray="2 2"/>
+      <text x="${open + 2}" y="${pad + 8}" fill="#b89a74" font-size="8">2초(열림)</text>
       ${band}${misfit}
-      <polyline points="${mpts}" fill="none" stroke="#ff7a00" stroke-width="2"/>
+      <polyline points="${mpts}" fill="none" stroke="#E35336" stroke-width="2.2"/>
     </svg>`;
   }
 
@@ -100,15 +119,12 @@
       rows.appendChild(rb); rows.scrollTop = rows.scrollHeight; return;
     }
     const top = (d.top || []).slice(0, 3);
-    const isTop1 = d.guess === d.site, inTop3 = top.some((t) => t.site === d.site);
-    n++; if (isTop1) top1++; if (inTop3) top3++;
-    const tag = isTop1 ? `<span class="tag ok">✓ 1위 정답</span>`
-      : inTop3 ? `<span class="tag t3">△ Top-3 적중</span>` : `<span class="tag no">✗ 빗나감</span>`;
+    n++;
     const charts = top.map((t, i) => {
-      const hit = t.site === d.site;
-      return `<div class="ch ch${i + 1}${hit ? " hit" : ""}"><div class="ct">${i + 1}위: ${nm(t.site)} · ${Math.round(t.p * 100)}%</div>${chart(t.site, d.sig)}</div>`;
+      const hit = t.site === d.site ? " hit" : "";
+      return `<div class="ch ch${i + 1}${hit}"><div class="ct">${i + 1}위: ${nm(t.site)} · ${Math.round(t.p * 100)}%</div>${chart(t.site, d.sig)}</div>`;
     }).join("");
-    rb.innerHTML = `<div class="rh">측정 ${n} · 실제 <b>${nm(d.site)}</b> ${tag}</div><div class="charts">${charts}</div>`;
+    rb.innerHTML = `<div class="rh">측정 ${n} · 실제 <b>${nm(d.site)}</b></div><div class="charts">${charts}</div>`;
     rows.appendChild(rb); rows.scrollTop = rows.scrollHeight;
   }
 
@@ -120,7 +136,7 @@
     else if (d.type === "alldone") {
       st.textContent = "측정 종료";
       ft.style.display = "block";
-      ft.innerHTML = n ? `1위 정답 ${top1}/${n} · <span style="color:#e6c54a">Top-3 적중 ${top3}/${n}</span>` : "결과 없음";
+      ft.innerHTML = n ? `총 ${n}회 측정` : "결과 없음";
     } else if (d.type === "error") st.textContent = "오류: " + d.msg;
   });
 
