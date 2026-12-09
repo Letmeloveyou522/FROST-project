@@ -41,13 +41,15 @@
 
   (async () => {
     const q = new URLSearchParams(location.search);
-    const rounds = parseInt(q.get("rounds") || "3", 10);
     const sizeGB = parseFloat(q.get("sizeGB")) || 30;
     const durationMs = (parseFloat(q.get("durationSec")) || 10) * 1000;
     const openDelayMs = (parseFloat(q.get("openSec")) || 2) * 1000;
     const fixed = q.get("site");  // 고정 사이트 label (없으면 매 회 무작위)
     const exclude = new Set((q.get("exclude") || "").split(",").map((s) => s.trim()).filter(Boolean));
     const POOL = SITES.filter((s) => !exclude.has(s.label));  // 뺄 사이트 제외
+    // rounds 없으면 사이트마다 한 번씩(exclude를 쓰면 그만큼 줄어든다). 한 라운드 약 16초.
+    // ?rounds=14 처럼 명시하면 그 횟수만큼. site=로 한 사이트를 고정했으면 반복 측정이 된다.
+    const rounds = parseInt(q.get("rounds"), 10) || (fixed ? 3 : POOL.length);
 
     // 사이트 순서를 섞어 중복 없이 돈다(rounds가 사이트 수보다 크면 다시 섞음)
     let bag = [];

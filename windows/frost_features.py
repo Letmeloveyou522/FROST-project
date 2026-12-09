@@ -28,9 +28,12 @@ BLOCKS = ["mean latency", "reads per bin", f"reads > {SPIKE_MS[0]} ms",
 def site_of_label(label):
     """'youtube', 'youtube_2', 'youtube_AD' -> 'youtube'. Background runs -> None (skipped)."""
     base = label.lower()
-    for _ in range(2):  # suffixes in any order: _2, _v2, _AD
-        base = re.sub(r"_(v?\d+|ad)$", "", base)
-    if base.endswith("_background"):
+    for _ in range(2):  # suffixes in any order: _2, _v2, _AD, _SE
+        base = re.sub(r"_(v?\d+|ad|se)$", "", base)
+    # the mac collector names its background runs '<site>_bg_blank', the windows one
+    # '<site>_background'. Both are background: without this, 'chatgpt_bg_blank' would
+    # become a site of its own.
+    if base.endswith("_bg_blank") or base.endswith("_bg") or base.endswith("_background"):
         return None
     # Not training sites: the hidden-iframe demo and quiz/long recordings
     if base in ("stealth_demo", "demo", "quiz") or base.startswith("test"):
@@ -118,3 +121,76 @@ def features(trace, times):
 def shifted(trace, times, shift_s):
     """The same trial as if the site had opened shift_s later (training-only augmentation)."""
     return trace, times + shift_s
+
+
+# --- CNN features (the final model in final_models.ipynb) -------------------
+#
+# The CNN reads a shorter window described by more measurements: 8 blocks x 50
+# bins of 0.1 s over the FIRST 5 s, against features() above which gives 5
+# blocks x 100 bins over 10 s. The first five blocks are computed exactly as
+# features() computes them (same 0.1 s bins, same 0.5 ms clip, same 0.5-2 s
+# baseline), so a 10 s demo trace needs no re-recording: only its first 5 s are
+# used. The three extra blocks are what the autoresearch loop added:
+#
+#   median    the typical read, which a few spikes cannot move. Not clipped: for
+#             ~0.5 s after the site opens most reads stall for ~30 ms, where the
+#             clipped mean sits at its 0.5 ms cap and tells you nothing more.
+#   skewness  3rd moment of the clipped latency: > 0 a tail of slow reads
+#             (contention), < 0 a tail of fast reads. 0 for bins with < 3 reads.
+#   gradient  how fast the mean latency rises or falls, x baseline per second.
+#
+# Keep this in step with features() in final_models.ipynb. The exported model
+# records its own shape under saved["features"], and server.py refuses to
+# predict when that does not match N_FEATURES_CNN.
+
+CNN_USE_S = 5.0                                  # the site opens 2 s in, so this is 2 s before + 3 s after
+CNN_N_BINS = int(round(CNN_USE_S / BIN_S))       # 50
+CNN_BLOCKS = BLOCKS + ["latency median", "skewness", "gradient"]
+N_FEATURES_CNN = len(CNN_BLOCKS) * CNN_N_BINS    # 8 x 50 = 400
+
+
+def _bin_median(idx, x, n_bins):
+    """Median of x in each bin (0 for an empty bin, like the bin means)."""
+    xs = x[np.lexsort((x, idx))]           # sorted by bin, then by value
+    count = np.bincount(idx, minlength=n_bins)
+    start = np.cumsum(count) - count       # where each bin starts in xs
+    med = np.zeros(n_bins)
+    has = count > 0
+    med[has] = (xs[start[has] + (count[has] - 1) // 2] + xs[start[has] + count[has] // 2]) / 2
+    return med
+
+
+def features_cnn(trace, times):
+    """400 numbers: 8 measurements x 50 bins of 0.1 s, over the first 5 s.
+
+    Same contract as features(): trace in ms, times in SECONDS since the
+    recording began, the site opens 2 s in. Every measurement is divided by its
+    own baseline (0.5-2 s), so a faster or slower machine still gives the same
+    shape.
+    """
+    n = CNN_N_BINS
+    keep = (times >= 0) & (times < CNN_USE_S)
+    t, lat_raw = times[keep], trace[keep]
+    idx = np.minimum((t / BIN_S).astype(int), n - 1)
+    lat = np.clip(lat_raw, 0, CLIP_MS)
+    base = slice(int(BASELINE_S[0] / BIN_S), int(BASELINE_S[1] / BIN_S))
+
+    count = np.bincount(idx, minlength=n).astype(float)        # reads in each bin
+    nn = np.maximum(count, 1)
+    mean = np.bincount(idx, lat, n) / nn                       # mean latency per bin
+    base_mean = max(mean[base].mean(), 1e-9)
+    rel_mean = mean / base_mean
+    rel_count = count / max(count[base].mean(), 1e-9)
+    spikes = [np.bincount(idx, lat_raw > thr, n) / nn for thr in SPIKE_MS]
+    sd = np.sqrt(np.maximum(np.bincount(idx, lat ** 2, n) / nn - mean ** 2, 0))
+    rel_sd = sd / base_mean
+
+    median = _bin_median(idx, lat_raw, n)                      # raw, not clipped
+    rel_median = median / max(median[base].mean(), 1e-9)
+    m3 = np.bincount(idx, (lat - mean[idx]) ** 3, n) / nn
+    ok = (count >= 3) & (sd > 1e-6)
+    skew = np.where(ok, m3 / np.where(ok, sd, 1) ** 3, 0)
+    grad = np.gradient(rel_mean, BIN_S)
+
+    x = np.concatenate([rel_mean, rel_count, *spikes, rel_sd, rel_median, skew, grad])
+    return np.nan_to_num(x, nan=0.0, posinf=0.0, neginf=0.0)

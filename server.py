@@ -802,12 +802,98 @@ def index():
     return app.send_static_file("index.html")
 
 
+# --- the demo's model ------------------------------------------------------
+#
+# model_cnn.joblib is the final model (the 1-D CNN, exported by the last cell
+# of final_models.ipynb). model.joblib is the older HistGradientBoosting +
+# ExtraTrees vote from windows/train.py; it is used only when the CNN has not
+# been exported. Each file records under saved["features"] how a trace must be
+# turned into numbers, so the wrong feature function is an error here instead
+# of a confident wrong guess.
+MODEL_FILES = ("model_cnn.joblib", "model.joblib")
+
+# Loading is cached: the file is 4 MB for the CNN and 85 MB for the vote, and
+# /demo/predict is called once per measurement. Reloaded when the file changes,
+# so re-exporting the model does not need a server restart.
+_model_cache = {}
+_model_lock = threading.Lock()
+
+
+def load_demo_model():
+    """(model, feature_fn, info) for the demo. Raises FileNotFoundError if none is exported."""
+    import joblib
+
+    out = BASE_DIR / "windows" / "out"
+    path = next((out / name for name in MODEL_FILES if (out / name).exists()), None)
+    if path is None:
+        raise FileNotFoundError(
+            "no model yet: run the export cell of final_models.ipynb (windows/out/model_cnn.joblib)"
+        )
+
+    key = (str(path), path.stat().st_mtime_ns)
+    with _model_lock:
+        if key not in _model_cache:
+            if str(BASE_DIR) not in sys.path:
+                sys.path.insert(0, str(BASE_DIR))          # cnn.py, for unpickling the CNN
+            if str(BASE_DIR / "windows") not in sys.path:
+                sys.path.insert(0, str(BASE_DIR / "windows"))
+            import frost_features as ff
+
+            saved = joblib.load(path)
+            model = saved["model"]
+            kind = (saved.get("features") or {}).get("kind", "vote")
+            if kind == "cnn":
+                # 'mps' / 'cuda' may be baked into a model exported elsewhere: predicting on a
+                # device this machine does not have would raise deep inside torch.
+                device = getattr(model, "device", "cpu")
+                if device != "cpu":
+                    try:
+                        import torch
+
+                        ok = {"mps": torch.backends.mps.is_available,
+                              "cuda": torch.cuda.is_available}.get(device, lambda: False)()
+                    except Exception:
+                        ok = False
+                    if not ok:
+                        model.device = "cpu"
+                        model.nets = [n.to("cpu").eval() for n in model.nets]
+                feature_fn, n_expected = ff.features_cnn, ff.N_FEATURES_CNN
+            else:
+                feature_fn, n_expected = ff.features, ff.N_BINS * len(ff.BLOCKS)
+
+            n_model = getattr(model, "n_features_in_", None)
+            if n_model is not None and n_model != n_expected:
+                raise RuntimeError(
+                    f"{path.name} wants {n_model} features but {feature_fn.__name__}() gives "
+                    f"{n_expected}; re-export the model or update windows/frost_features.py"
+                )
+            info = {"file": path.name, "kind": kind, "sites": saved.get("sites"),
+                    "test_accuracy": saved.get("test_accuracy"), "features": n_expected,
+                    "device": getattr(model, "device", None)}
+            _model_cache.clear()                            # only ever one model in memory
+            _model_cache[key] = (model, feature_fn, info)
+            print(f"[demo] model loaded: {info['file']} ({kind}, {n_expected} features"
+                  + (f", device {info['device']}" if info["device"] else "") + ")")
+        return _model_cache[key]
+
+
+@app.route("/demo/model")
+def demo_model():
+    """Which model the demo is predicting with (handy on stage, and for a quick check)."""
+    try:
+        return jsonify(load_demo_model()[2])
+    except FileNotFoundError as e:
+        return jsonify({"error": str(e)}), 404
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
 @app.route("/demo/predict", methods=["POST"])
 def demo_predict():
     """Guess the site for one trace, for the hidden-iframe demo (demo_measure.html).
 
-    Lazy-imports numpy/joblib so the server still runs without them when the
-    demo is not used. Needs windows/out/model.joblib (python windows/train.py).
+    Lazy-imports numpy/joblib (and torch, through the model) so the server still
+    runs without them when the demo is not used.
     """
     data = request.get_json(silent=True) or {}
     trace, times = data.get("trace"), data.get("times")
@@ -815,19 +901,15 @@ def demo_predict():
         return jsonify({"error": "need trace and times"}), 400
     try:
         import numpy as np
-        import joblib
-        sys.path.insert(0, str(BASE_DIR / "windows"))
-        from frost_features import features
 
-        saved = joblib.load(BASE_DIR / "windows" / "out" / "model.joblib")
-        model = saved["model"]
-        x = features(np.asarray(trace, float), np.asarray(times, float) / 1000)
+        model, feature_fn, info = load_demo_model()
+        x = feature_fn(np.asarray(trace, float), np.asarray(times, float) / 1000)
         p = model.predict_proba(x[None])[0]
         order = np.argsort(-p)
         top = [{"site": str(model.classes_[i]), "p": float(p[i])} for i in order[:3]]
-        return jsonify({"guess": top[0]["site"], "top": top})
-    except FileNotFoundError:
-        return jsonify({"error": "no model yet; run python windows/train.py"}), 404
+        return jsonify({"guess": top[0]["site"], "top": top, "model": info["file"]})
+    except FileNotFoundError as e:
+        return jsonify({"error": str(e)}), 404
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 

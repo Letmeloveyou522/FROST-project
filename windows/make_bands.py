@@ -3,10 +3,12 @@
 라이브 데모 패널이 이 파일을 읽어, Top-3 후보마다 훈련 범위(파란 띠) 위에
 방금 측정(주황)을 겹쳐 그린다. 데이터가 바뀌면 다시 실행.
 
-사용: python windows/make_bands.py
+사용: python windows/make_bands.py                    # data/ (맥 수집, 최종 모델과 같은 데이터)
+      python windows/make_bands.py --data data_windows  # 윈도우 수집
 출력: static/bands.json
 """
 
+import argparse
 import json
 import sys
 from collections import defaultdict
@@ -32,8 +34,18 @@ def sig(trace, times_s):
 
 
 def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--data", default="data", help="훈련 trace 폴더 (기본 data)")
+    args = ap.parse_args()
+
+    data_dir = Path(args.data)
+    if not data_dir.is_absolute():
+        data_dir = ROOT / data_dir
     acc = defaultdict(list)
-    for t in load_trials(ROOT / "data_windows"):
+    trials = load_trials(data_dir)
+    if not trials:
+        sys.exit(f"no trials in {data_dir}")
+    for t in trials:
         acc[t["site"]].append(sig(t["trace"], t["times"]))
     bands = {}
     for s, v in acc.items():
@@ -46,7 +58,9 @@ def main():
         }
     out = ROOT / "static" / "bands.json"
     out.write_text(json.dumps({"bins": N_BINS, "binS": BIN_S, "clipMs": CLIP_MS, "sites": bands}), encoding="utf-8")
-    print(f"saved: {out}  ({len(bands)} sites)")
+    print(f"saved: {out}  ({len(bands)} sites from {data_dir.name}, {len(trials)} trials)")
+    for s_ in sorted(bands):
+        print(f"  {s_:<12}{bands[s_]['n']:>5} trials")
 
 
 if __name__ == "__main__":

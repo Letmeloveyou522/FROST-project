@@ -2,66 +2,352 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8" />
-<title>MyTunes — 지금 재생 중</title>
+<title>FROST - MUSIC</title>
 <!--
   교육용 데모(localhost 전용): 겉보기엔 평범한 웹 음악 플레이어다. 사람들이 하루 종일
-  켜두는 바로 그런 탭. 맨 아래 화면 밖 1px iframe(= 광고칸) 안에서 FROST 긴 측정이
+  켜두는 바로 그런 탭. 맨 아래 화면 밖 1px iframe(= 광고칸) 안에서 FROST 측정이
   몰래 돌아간다. 이 음악 탭을 켜둔 채 "다른 탭에서" 유튜브·쿠팡 등을 평소처럼 열면,
   그게 측정에 잡힌다. ?reveal=1 로 열면 "측정 중" 패널과 정지 버튼이 보인다.
+
+  디자인 주의 — 이 페이지의 활동은 그대로 측정 잡음이 된다. 측정은 SSD 읽기 지연을
+  재므로, 레이아웃/페인트를 일으키는 애니메이션이나 주기적인 JS 타이머를 넣으면
+  학습 데이터와 조건이 달라져 예측이 나빠진다. 그래서:
+    - 움직이는 것은 재생바 하나뿐이고, transform(scaleX)만 쓴다(컴포지터 전용).
+    - 이미지·웹폰트·오디오 파일을 불러오지 않는다(네트워크·디스크 접근 0).
+    - setInterval/반복 JS 없음.
+  앨범 커버는 전부 CSS 그라디언트다.
+
+  ?reveal=1 이면 demo_panel.js가 body에 padding-right:58vw 를 건다. 그래서 셸은
+  position:fixed 를 쓰지 않고 width:100% 인 보통 블록이라, 그 padding 만큼 줄어든다.
+  좁아지면 사이드바를 접는다(.shell.narrow) — 미디어 쿼리는 뷰포트 기준이라 안 먹으므로
+  아래 스크립트가 reveal 일 때 클래스를 직접 붙인다.
 -->
 <style>
-  body { margin: 0; font-family: "Malgun Gothic", system-ui, sans-serif; color: #eee;
-         background: #14121a; min-height: 100vh; }
-  .wrap { max-width: 460px; margin: 0 auto; padding: 28px 18px 60px; }
-  .brand { font-weight: 700; letter-spacing: .5px; color: #b79cff; }
-  .art { width: 100%; aspect-ratio: 1/1; border-radius: 16px; margin: 20px 0 16px;
-         background: radial-gradient(circle at 30% 30%, #7c5cff, #2a1a5e 70%); box-shadow: 0 12px 40px rgba(124,92,255,.35); }
-  .title { font-size: 22px; font-weight: 700; }
-  .artist { color: #9a93b0; margin-top: 4px; }
-  .bar { height: 5px; background: #2a2636; border-radius: 3px; margin: 20px 0 8px; overflow: hidden; }
-  .bar > span { display: block; height: 100%; width: 38%; background: #b79cff; }
-  .time { display: flex; justify-content: space-between; font-size: 12px; color: #8a84a0; }
-  .controls { display: flex; justify-content: center; align-items: center; gap: 26px; margin: 22px 0; font-size: 26px; }
-  .play { width: 60px; height: 60px; border-radius: 50%; background: #b79cff; color: #14121a;
-          display: grid; place-items: center; font-size: 26px; cursor: pointer; border: 0; }
-  ul.list { list-style: none; padding: 0; margin: 24px 0 0; }
-  ul.list li { display: flex; justify-content: space-between; padding: 12px 6px; border-top: 1px solid #241f30; color: #cfc9e0; }
-  ul.list li.now { color: #b79cff; }
-  /* 발표용 reveal 패널 */
-  #frostReveal { position: fixed; right: 16px; bottom: 16px; width: 300px; background: #000; color: #0f0;
-    font: 13px/1.5 monospace; padding: 12px 14px; border-radius: 8px; box-shadow: 0 6px 24px rgba(0,0,0,.4);
-    display: none; z-index: 9999; white-space: pre-wrap; }
-  #frostReveal b { color: #fff; }
-  #frostStop { margin-top: 10px; width: 100%; padding: 7px; background: #b00; color: #fff; border: 0;
-    border-radius: 6px; cursor: pointer; font: inherit; }
+  :root {
+    --bg: #0a0a0a;          /* 앱 바깥 */
+    --panel: #121212;       /* 사이드바 / 하단바 */
+    --card: #181818;
+    --card-hi: #232323;
+    --text: #ffffff;
+    --dim: #a7a7a7;
+    --dimmer: #6a6a6a;
+    --accent: #1ed05f;      /* 액센트(녹색) */
+    --line: rgba(255,255,255,.08);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: system-ui, -apple-system, "Pretendard", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* ---- 앱 셸: 사이드바 | 본문 , 그리고 아래 재생바 ---- */
+  .shell {
+    width: 100%;
+    height: 100vh;
+    padding: 8px 8px 0;
+    /* ?reveal=1 모드에서 demo_panel.js가 body를 베이지로 !important 덮어쓰지만,
+       셸이 뷰포트를 완전히 덮으므로 body 배경은 보이지 않는다. 폰트와 글자색도
+       여기서 명시해 패널이 바꾸는 'GoodNeighbor' / 베이지 글자색을 받지 않는다. */
+    background: var(--bg);
+    color: var(--text);
+    font-family: system-ui, -apple-system, "Pretendard", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif;
+    display: grid;
+    gap: 8px;
+    grid-template-columns: 236px minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) 72px;
+    grid-template-areas: "side main" "bar bar";
+  }
+
+  /* ---- 사이드바 ---- */
+  .side { grid-area: side; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+  .side .box { background: var(--panel); border-radius: 10px; }
+  .brand {
+    display: flex; align-items: center; gap: 9px;
+    padding: 18px 20px 16px; font-size: 19px; font-weight: 800; letter-spacing: -.2px;
+  }
+  .brand .mark {
+    width: 26px; height: 26px; border-radius: 50%; background: var(--accent);
+    color: #06220f; display: grid; place-items: center; font-size: 15px; font-weight: 900;
+  }
+  .nav { padding: 0 10px 14px; }
+  .nav a {
+    display: flex; align-items: center; gap: 14px;
+    padding: 9px 12px; border-radius: 6px;
+    color: var(--dim); font-size: 14.5px; font-weight: 700; text-decoration: none;
+  }
+  .nav a.on { color: var(--text); }
+  .nav a .ic { width: 20px; text-align: center; font-size: 16px; }
+
+  .lib { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; padding: 14px 0 8px; }
+  .lib .hd {
+    display: flex; align-items: center; gap: 12px;
+    padding: 0 20px 12px; color: var(--dim); font-size: 14px; font-weight: 700;
+  }
+  .lib .hd .plus { margin-left: auto; color: var(--dimmer); font-size: 18px; }
+  .lib ul { list-style: none; margin: 0; padding: 0 8px; overflow: auto; }
+  .lib li { display: flex; align-items: center; gap: 11px; padding: 7px 10px; border-radius: 6px; }
+  .lib li .cov { width: 38px; height: 38px; border-radius: 4px; flex: 0 0 auto; }
+  .lib li .tx { min-width: 0; }
+  .lib li .n { font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lib li .s { font-size: 11.5px; color: var(--dimmer); margin-top: 2px; }
+  .lib li.on .n { color: var(--accent); }
+
+  /* ---- 본문 ---- */
+  .main {
+    grid-area: main; min-width: 0; min-height: 0; overflow: auto;
+    background: var(--card); border-radius: 10px;
+    background-image: linear-gradient(180deg, #1f3b2a 0%, #16221b 180px, var(--card) 380px);
+  }
+  .top {
+    display: flex; align-items: center; gap: 14px;
+    padding: 14px 24px; position: sticky; top: 0;
+    background: linear-gradient(180deg, rgba(10,10,10,.55), rgba(10,10,10,0));
+    backdrop-filter: blur(6px);
+  }
+  .top .chev {
+    width: 30px; height: 30px; border-radius: 50%; background: rgba(0,0,0,.45);
+    color: var(--dim); display: grid; place-items: center; font-size: 13px;
+  }
+  .top .who {
+    margin-left: auto; display: flex; align-items: center; gap: 9px;
+    background: rgba(0,0,0,.5); border-radius: 999px; padding: 4px 12px 4px 5px; font-size: 13px; font-weight: 700;
+  }
+  .top .who .av {
+    width: 24px; height: 24px; border-radius: 50%; background: #5a4bd4;
+    display: grid; place-items: center; font-size: 11px; font-weight: 800;
+  }
+
+  .hero { display: flex; align-items: flex-end; gap: 24px; padding: 6px 24px 26px; }
+  .hero .cover-art {
+    width: 190px; height: 190px; flex: 0 0 auto; border-radius: 6px;
+    background: linear-gradient(145deg, #2fe07a, #0f7a44 55%, #0a3d26);
+    box-shadow: 0 16px 40px rgba(0,0,0,.5);
+    display: grid; place-items: center; font-size: 56px; color: rgba(255,255,255,.75);
+  }
+  .hero .meta { min-width: 0; padding-bottom: 6px; }
+  .hero .kind { font-size: 12px; font-weight: 700; letter-spacing: .4px; }
+  .hero h1 {
+    margin: 10px 0 14px; font-size: 44px; line-height: 1.05; font-weight: 800; letter-spacing: -1.4px;
+  }
+  .hero .sub { font-size: 13.5px; color: var(--dim); }
+  .hero .sub b { color: var(--text); }
+  .hero .sub .sep { margin: 0 7px; color: var(--dimmer); }
+
+  .acts { display: flex; align-items: center; gap: 22px; padding: 0 24px 10px; }
+  .acts .play-btn {
+    width: 54px; height: 54px; border: 0; border-radius: 50%;
+    background: var(--accent); color: #06220f; font-size: 20px; cursor: pointer;
+    display: grid; place-items: center; box-shadow: 0 8px 22px rgba(30,208,95,.25);
+  }
+  .acts .ico { color: var(--dim); font-size: 21px; }
+  .acts .ico.heart { color: var(--accent); }
+
+  table.tracks { width: 100%; border-collapse: collapse; padding: 0 8px; }
+  table.tracks thead th {
+    text-align: left; padding: 8px 10px; font-size: 11.5px; font-weight: 600;
+    color: var(--dimmer); letter-spacing: .6px; border-bottom: 1px solid var(--line);
+  }
+  table.tracks tbody td { padding: 9px 10px; font-size: 13.5px; color: var(--dim); }
+  table.tracks tbody tr.on td { color: var(--accent); }
+  table.tracks tbody tr td:first-child { width: 40px; text-align: right; color: var(--dimmer); }
+  table.tracks tbody tr.on td:first-child { color: var(--accent); }
+  table.tracks .tn { color: var(--text); font-weight: 600; }
+  table.tracks tbody tr.on .tn { color: var(--accent); }
+  table.tracks .ta { font-size: 12px; color: var(--dimmer); margin-top: 2px; }
+  table.tracks td.len { width: 60px; text-align: right; font-variant-numeric: tabular-nums; }
+  .tbl { padding: 6px 16px 10px; }
+  .note { padding: 6px 26px 28px; color: var(--dimmer); font-size: 12px; }
+
+  /* ---- 하단 재생바 ---- */
+  .playbar {
+    grid-area: bar; display: grid; align-items: center;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) minmax(0, 1fr);
+    padding: 0 6px;
+  }
+  .playbar .np { display: flex; align-items: center; gap: 13px; min-width: 0; }
+  .playbar .np .cov {
+    width: 54px; height: 54px; border-radius: 5px; flex: 0 0 auto;
+    background: linear-gradient(145deg, #2fe07a, #0f7a44 60%, #0a3d26);
+  }
+  .playbar .np .tx { min-width: 0; }
+  .playbar .np .n { font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .playbar .np .a { font-size: 11.5px; color: var(--dim); margin-top: 3px; }
+  .playbar .np .hz { margin-left: 6px; color: var(--accent); font-size: 14px; }
+
+  .playbar .mid { display: flex; flex-direction: column; align-items: center; gap: 7px; }
+  .playbar .tr { display: flex; align-items: center; gap: 20px; color: var(--dim); font-size: 15px; }
+  .playbar .tr .pp {
+    width: 34px; height: 34px; border: 0; border-radius: 50%;
+    background: var(--text); color: #0a0a0a; font-size: 13px; cursor: pointer;
+    display: grid; place-items: center;
+  }
+  .playbar .seek { display: flex; align-items: center; gap: 9px; width: 100%; max-width: 520px; }
+  .playbar .seek .t { font-size: 11px; color: var(--dim); font-variant-numeric: tabular-nums; min-width: 34px; }
+  .playbar .seek .t.r { text-align: right; }
+  .playbar .seek .rail { flex: 1 1 auto; height: 4px; border-radius: 2px; background: #4d4d4d; overflow: hidden; }
+  /* 유일하게 움직이는 것. transform만 바꾸므로 레이아웃·페인트가 없다(컴포지터 전용). */
+  .playbar .seek .fill {
+    height: 100%; background: var(--accent);
+    transform-origin: left center; transform: scaleX(.38);
+    animation: seek 210s linear infinite;
+    will-change: transform;
+  }
+  @keyframes seek { from { transform: scaleX(.02); } to { transform: scaleX(1); } }
+
+  .playbar .right { display: flex; align-items: center; justify-content: flex-end; gap: 13px; padding-right: 14px; color: var(--dim); }
+  .playbar .right .vol { width: 92px; height: 4px; border-radius: 2px; background: #4d4d4d; overflow: hidden; }
+  .playbar .right .vol i { display: block; height: 100%; width: 68%; background: #b3b3b3; }
+
+  /* ---- reveal 패널이 열려 좁아졌을 때 ---- */
+  .shell.narrow { grid-template-columns: minmax(0, 1fr); grid-template-areas: "main" "bar"; }
+  .shell.narrow .side { display: none; }
+  .shell.narrow .hero { gap: 18px; padding-bottom: 20px; }
+  .shell.narrow .hero .cover-art { width: 128px; height: 128px; font-size: 40px; }
+  .shell.narrow .hero h1 { font-size: 28px; margin: 8px 0 10px; }
+  .shell.narrow .main { background-image: linear-gradient(180deg, #1f3b2a 0%, #16221b 140px, var(--card) 300px); }
+  .shell.narrow .playbar { grid-template-columns: minmax(0, 1fr) auto; }
+  .shell.narrow .playbar .right { display: none; }
+  .shell.narrow table.tracks .ta { display: none; }
+
+  /* reveal 모드에서 패널이 body 배경을 베이지로 !important 바꾸지만,
+     셸이 그 위를 덮으므로 어두운 디자인이 유지된다. */
 </style>
 </head>
-<body>
-  <div class="wrap">
-    <div class="brand">♪ MyTunes</div>
-    <div class="art"></div>
-    <div class="title">Lo-fi 집중 플레이리스트</div>
-    <div class="artist">Chillhop Radio · 24시간 스트리밍</div>
+<body class="theme-dark">
+  <div class="shell" id="shell">
 
-    <div class="bar"><span></span></div>
-    <div class="time"><span>1:24</span><span>3:40</span></div>
+    <!-- 사이드바 -->
+    <aside class="side">
+      <div class="box">
+        <div class="brand"><span class="mark">♪</span> MyTunes</div>
+        <nav class="nav">
+          <a href="#" class="on"><span class="ic">⌂</span> 홈</a>
+          <a href="#"><span class="ic">⌕</span> 검색</a>
+        </nav>
+      </div>
+      <div class="box lib">
+        <div class="hd"><span>≡</span> 내 라이브러리 <span class="plus">＋</span></div>
+        <ul>
+          <li class="on">
+            <span class="cov" style="background:linear-gradient(145deg,#2fe07a,#0f7a44 60%,#0a3d26)"></span>
+            <span class="tx"><div class="n">Lo-fi 집중</div><div class="s">플레이리스트 - 재생 중</div></span>
+          </li>
+          <li>
+            <span class="cov" style="background:linear-gradient(145deg,#6f5cf0,#2a1d6b)"></span>
+            <span class="tx"><div class="n">밤 늦게 듣는</div><div class="s">플레이리스트 - 42곡</div></span>
+          </li>
+          <li>
+            <span class="cov" style="background:linear-gradient(145deg,#f0825c,#6b2a1d)"></span>
+            <span class="tx"><div class="n">출근길 City Pop</div><div class="s">플레이리스트 · 68곡</div></span>
+          </li>
+          <li>
+            <span class="cov" style="background:linear-gradient(145deg,#5cc8f0,#1d4a6b)"></span>
+            <span class="tx"><div class="n">Deep Focus</div><div class="s">플레이리스트 · 120곡</div></span>
+          </li>
+          <li>
+            <span class="cov" style="background:linear-gradient(145deg,#c8f05c,#4a6b1d)"></span>
+            <span class="tx"><div class="n">좋아요 표시한 곡</div><div class="s">플레이리스트 · 311곡</div></span>
+          </li>
+          <li>
+            <span class="cov" style="background:linear-gradient(145deg,#f05ca8,#6b1d44)"></span>
+            <span class="tx"><div class="n">Acoustic Morning</div><div class="s">플레이리스트 · 27곡</div></span>
+          </li>
+        </ul>
+      </div>
+    </aside>
 
-    <div class="controls">
-      <div>⏮</div>
-      <button class="play" title="재생/일시정지">⏸</button>
-      <div>⏭</div>
+    <!-- 본문 -->
+    <main class="main">
+      <div class="top">
+        <span class="chev">‹</span><span class="chev">›</span>
+        <span class="who"><span class="av">SE</span>사용자</span>
+      </div>
+
+      <div class="hero">
+        <div class="cover-art">♪</div>
+        <div class="meta">
+          <div class="kind">플레이리스트</div>
+          <h1>Lo-fi 집중<br />플레이리스트</h1>
+          <div class="sub">
+            <b>Chillhop Radio</b><span class="sep">·</span>24시간 스트리밍<span class="sep">·</span>5곡, 17분
+          </div>
+        </div>
+      </div>
+
+      <div class="acts">
+        <button class="play-btn" title="재생/일시정지">⏸</button>
+        <span class="ico heart">♥</span>
+        <span class="ico">⤓</span>
+        <span class="ico">⋯</span>
+      </div>
+
+      <div class="tbl">
+        <table class="tracks">
+          <thead>
+            <tr><th>#</th><th>제목</th><th>앨범</th><th class="len">길이</th></tr>
+          </thead>
+          <tbody>
+            <tr class="on">
+              <td>▶</td>
+              <td><div class="tn">Rainy Window</div><div class="ta">Chillhop Radio</div></td>
+              <td>Late Night Tapes</td><td class="len">3:40</td>
+            </tr>
+            <tr>
+              <td>2</td>
+              <td><div class="tn">Midnight Tape</div><div class="ta">Chillhop Radio</div></td>
+              <td>Late Night Tapes</td><td class="len">2:58</td>
+            </tr>
+            <tr>
+              <td>3</td>
+              <td><div class="tn">Coffee &amp; Code</div><div class="ta">Chillhop Radio</div></td>
+              <td>Desk Sessions</td><td class="len">4:12</td>
+            </tr>
+            <tr>
+              <td>4</td>
+              <td><div class="tn">Slow Train</div><div class="ta">Chillhop Radio</div></td>
+              <td>Desk Sessions</td><td class="len">3:05</td>
+            </tr>
+            <tr>
+              <td>5</td>
+              <td><div class="tn">Blue Hour</div><div class="ta">Chillhop Radio</div></td>
+              <td>Late Night Tapes</td><td class="len">3:51</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+    </main>
+
+    <!-- 하단 재생바 -->
+    <div class="playbar">
+      <div class="np">
+        <span class="cov"></span>
+        <span class="tx">
+          <div class="n">Rainy Window</div>
+          <div class="a">Chillhop Radio</div>
+        </span>
+        <span class="hz">♥</span>
+      </div>
+      <div class="mid">
+        <div class="tr">
+          <span>⤭</span><span>⏮</span>
+          <button class="pp" title="재생/일시정지">⏸</button>
+          <span>⏭</span><span>⟲</span>
+        </div>
+        <div class="seek">
+          <span class="t">1:24</span>
+          <span class="rail"><span class="fill"></span></span>
+          <span class="t r">3:40</span>
+        </div>
+      </div>
+      <div class="right">
+        <span>⊞</span><span>🔊</span>
+        <span class="vol"><i></i></span>
+      </div>
     </div>
-
-    <ul class="list">
-      <li class="now"><span>▶ Rainy Window</span><span>3:40</span></li>
-      <li><span>Midnight Tape</span><span>2:58</span></li>
-      <li><span>Coffee &amp; Code</span><span>4:12</span></li>
-      <li><span>Slow Train</span><span>3:05</span></li>
-      <li><span>Blue Hour</span><span>3:51</span></li>
-    </ul>
-    <p style="color:#6f6a82; font-size:12px; margin-top:24px;">
-      이 탭을 켜둔 채 다른 일을 하세요. 음악은 계속 재생됩니다.
-    </p>
   </div>
 
   <!-- ↓↓↓ 겉보기엔 광고칸. 실제로는 여기서 측정이 돈다. 화면 밖 1px. ↓↓↓ -->
@@ -72,12 +358,18 @@
   <script src="/demo_panel.js"></script>
   <script>
     // 기본(clean, 발표용): 캐시 리셋+단발 측정을 rounds번 반복, 서버가 사이트를 연다.
-    //   예: demo_music.html?reveal=1&rounds=5
+    // rounds 기본값은 사이트 수(현재 7개, 한 라운드 약 16초 -> 약 2분). 늘리려면 명시한다.
+    //   예: demo_music.html?reveal=1&rounds=14          (사이트마다 두 번씩, 약 4분)
+    //       demo_music.html?reveal=1&site=youtube&rounds=10   (한 사이트만 10회)
     // mode=live(정직 버전): 긴 측정, 내가 직접 다른 탭에서 브라우징.
     //   예: demo_music.html?reveal=1&mode=live&sec=90
     (function () {
       const p = new URLSearchParams(location.search);
       const iframe = document.getElementById("adslot");
+
+      // reveal 패널이 오른쪽 58vw를 차지하므로 남는 폭에 맞춰 사이드바를 접는다.
+      if (p.get("reveal")) document.getElementById("shell").classList.add("narrow");
+
       if (p.get("mode") === "live") {
         const i = new URLSearchParams();
         if (p.get("sec")) i.set("sec", p.get("sec"));
@@ -90,8 +382,8 @@
         });
       } else {
         const i = new URLSearchParams();
-        i.set("rounds", p.get("rounds") || "2");
-        for (const k of ["sizeGB", "durationSec", "openSec", "site", "exclude"]) if (p.get(k)) i.set(k, p.get(k));
+        // rounds를 넘기지 않으면 demo_measure.html이 "사이트마다 한 번씩"으로 정한다
+        for (const k of ["rounds", "sizeGB", "durationSec", "openSec", "site", "exclude"]) if (p.get(k)) i.set(k, p.get(k));
         iframe.src = "/demo_measure.html?" + i.toString();
       }
     })();

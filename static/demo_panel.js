@@ -11,6 +11,21 @@
   const nm = (s) => NAMES[s] || s || "?";
   const YMAX = 3.0;
 
+  // 호스트 페이지가 body 에 .theme-dark 를 걸어두면 패널 전체를 다크 녹색으로 그린다.
+  // 안 걸려 있으면 기존 베이지/주황 테마(레시피 블로그 demo_host.html 과 어울리는 것) 그대로.
+  const DARK = document.body.classList.contains('theme-dark');
+  const THEME = DARK ? {
+    band: '#1ed05f', bandAlpha: 0.22, median: '#3bd872',
+    measure: '#ffffff', misfit: '#ff6b6b',
+    chartBg: '#181818', grid: 'rgba(255,255,255,.06)', gridLabel: '#6a6a6a',
+    openLine: 'rgba(255,255,255,.2)', openLabel: '#a7a7a7',
+  } : {
+    band: '#F4A460', bandAlpha: 0.28, median: '#d98841',
+    measure: '#E35336', misfit: '#A0522D',
+    chartBg: '#fffdf7', grid: '#efe3d0', gridLabel: '#c0a27e',
+    openLine: '#d8c3a0', openLabel: '#b89a74',
+  };
+
   let BANDS = null, BINS = 100;
   fetch("/bands.json").then((r) => r.json()).then((d) => { BANDS = d.sites; BINS = d.bins || 100; }).catch(() => {});
 
@@ -61,15 +76,49 @@
   #frostPanel button{margin:0 22px 18px;width:calc(100% - 44px);padding:11px;border:1px solid #E35336;border-radius:10px;
     background:#E35336;color:#fff;font:inherit;cursor:pointer;transition:background .2s}
   #frostPanel button:hover{background:#c9442b}
+
+  /* 다크 녹색 variant: body에 .theme-dark 가 걸려 있을 때 전체 재테마링.
+     선택자가 한 단계 더 깊어 specificity 가 높으므로 위 베이지 규칙을 모두 덮는다. */
+  body.frostReveal.theme-dark{background:#0a0a0a!important;color:#fff!important;
+    font-family:system-ui,-apple-system,"Pretendard","Malgun Gothic","Apple SD Gothic Neo",sans-serif!important}
+  body.theme-dark #frostPanel{background:#121212;color:#fff;
+    border-left:1px solid rgba(255,255,255,.08);box-shadow:-18px 0 44px rgba(0,0,0,.5);
+    font-family:system-ui,-apple-system,"Pretendard","Malgun Gothic","Apple SD Gothic Neo",sans-serif;
+    font-weight:500;letter-spacing:-.1px}
+  body.theme-dark #frostPanel .hd{border-bottom:1px solid rgba(255,255,255,.08)}
+  body.theme-dark #frostPanel .dot{background:#1ed05f}
+  body.theme-dark #frostPanel .hd b{color:#fff;font-size:17px;font-weight:700;letter-spacing:-.2px}
+  body.theme-dark #frostPanel .hd .lg{color:#a7a7a7;font-weight:500}
+  body.theme-dark #frostPanel .st{color:#a7a7a7;border-bottom:1px solid rgba(255,255,255,.08);
+    font:13px/1.5 system-ui,sans-serif}
+  body.theme-dark #frostPanel .rows{scrollbar-color:rgba(255,255,255,.2) transparent}
+  body.theme-dark #frostPanel .rows::-webkit-scrollbar-thumb{background:rgba(255,255,255,.2);
+    background-clip:padding-box}
+  body.theme-dark #frostPanel .rows::-webkit-scrollbar-thumb:hover{background:#1ed05f;
+    background-clip:padding-box}
+  body.theme-dark #frostPanel .rb{border-bottom:1px solid rgba(255,255,255,.06)}
+  body.theme-dark #frostPanel .rb .rh{color:#a7a7a7;font-size:14px;font-weight:500}
+  body.theme-dark #frostPanel .rb .rh b{color:#fff;font-weight:700}
+  body.theme-dark #frostPanel .ch{background:#181818;border:1px solid rgba(255,255,255,.06);
+    border-radius:10px}
+  body.theme-dark #frostPanel .ch.hit{border-color:#1ed05f;box-shadow:0 0 0 1px #1ed05f inset}
+  body.theme-dark #frostPanel .ch.hit .ct{color:#1ed05f}
+  body.theme-dark #frostPanel .ct{color:#a7a7a7;font-size:13px;font-weight:600}
+  body.theme-dark #frostPanel .ch1 .ct{color:#fff;font-size:15px}
+  body.theme-dark #frostPanel .ft{color:#1ed05f;font-size:15px;font-weight:600;
+    border-top:1px solid rgba(255,255,255,.08)}
+  body.theme-dark #frostPanel button{background:#1ed05f;color:#06220f;border-color:#1ed05f;
+    font-weight:700;border-radius:8px}
+  body.theme-dark #frostPanel button:hover{background:#17a94d}
   `;
   const style = document.createElement("style"); style.textContent = css; document.head.appendChild(style);
 
   const el = document.createElement("div");
   el.id = "frostPanel";
-  el.innerHTML = `<div class="hd"><span class="dot"></span><b>숨은 측정 → Top-3</b>
-      <span class="lg"><span class="sw" style="border-color:#F4A460"></span>훈련 범위
-        <span class="sw" style="border-color:#E35336"></span>측정
-        <span class="sw" style="border-color:#A0522D"></span>범위 벗어남</span></div>
+  el.innerHTML = `<div class="hd"><span class="dot"></span><b>측정 → Top3</b>
+      <span class="lg"><span class="sw" style="border-color:${THEME.band}"></span>범위 내
+        <span class="sw" style="border-color:${THEME.measure}"></span>측정
+        <span class="sw" style="border-color:${THEME.misfit}"></span>범위 밖</span></div>
     <div class="st" id="fpSt">준비 중...</div><div class="rows" id="fpRows"></div><div class="ft" id="fpFt" style="display:none"></div>`;
   document.body.appendChild(el);
   document.body.classList.add("frostReveal");
@@ -87,8 +136,8 @@
     if (b) {
       const up = b.hi.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`);
       const dn = b.lo.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).reverse();
-      band = `<polygon points="${up.concat(dn).join(" ")}" fill="#F4A460" fill-opacity="0.28"/>
-              <polyline points="${b.med.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ")}" fill="none" stroke="#d98841" stroke-width="1.3"/>`;
+      band = `<polygon points="${up.concat(dn).join(" ")}" fill="${THEME.band}" fill-opacity="${THEME.bandAlpha}"/>
+              <polyline points="${b.med.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ")}" fill="none" stroke="${THEME.median}" stroke-width="1.3"/>`;
       if (meas) {  // 측정이 띠를 벗어난 구간: 띠 경계 -> 측정값까지 빨강
         const segs = [];
         for (let i = 0; i < meas.length; i++) {
@@ -96,19 +145,19 @@
           if (m > b.hi[i] + 0.002) segs.push(`M${x(i).toFixed(1)},${y(b.hi[i]).toFixed(1)}L${x(i).toFixed(1)},${y(m).toFixed(1)}`);
           else if (m < b.lo[i] - 0.002) segs.push(`M${x(i).toFixed(1)},${y(b.lo[i]).toFixed(1)}L${x(i).toFixed(1)},${y(m).toFixed(1)}`);
         }
-        if (segs.length) misfit = `<path d="${segs.join("")}" stroke="#A0522D" stroke-width="1.3" opacity="0.8"/>`;
+        if (segs.length) misfit = `<path d="${segs.join("")}" stroke="${THEME.misfit}" stroke-width="1.3" opacity="0.9"/>`;
       }
     }
     const mpts = meas ? meas.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ") : "";
     const ticks = [1, 2, 3].map((v) =>
-      `<line x1="${pad}" y1="${y(v)}" x2="${W - pad}" y2="${y(v)}" stroke="#efe3d0"/>
-       <text x="2" y="${y(v) + 3}" fill="#c0a27e" font-size="8">${v}</text>`).join("");
+      `<line x1="${pad}" y1="${y(v)}" x2="${W - pad}" y2="${y(v)}" stroke="${THEME.grid}"/>
+       <text x="2" y="${y(v) + 3}" fill="${THEME.gridLabel}" font-size="8">${v}</text>`).join("");
     return `<svg viewBox="0 0 ${W} ${H}">
-      <rect x="0" y="0" width="${W}" height="${H}" fill="#fffdf7"/>${ticks}
-      <line x1="${open}" y1="${pad}" x2="${open}" y2="${H - pad}" stroke="#d8c3a0" stroke-dasharray="2 2"/>
-      <text x="${open + 2}" y="${pad + 8}" fill="#b89a74" font-size="8">2초(열림)</text>
+      <rect x="0" y="0" width="${W}" height="${H}" fill="${THEME.chartBg}"/>${ticks}
+      <line x1="${open}" y1="${pad}" x2="${open}" y2="${H - pad}" stroke="${THEME.openLine}" stroke-dasharray="2 2"/>
+      <text x="${open + 2}" y="${pad + 8}" fill="${THEME.openLabel}" font-size="8">2초(열림)</text>
       ${band}${misfit}
-      <polyline points="${mpts}" fill="none" stroke="#E35336" stroke-width="2.2"/>
+      <polyline points="${mpts}" fill="none" stroke="${THEME.measure}" stroke-width="2.2"/>
     </svg>`;
   }
 
@@ -124,7 +173,7 @@
       const hit = t.site === d.site ? " hit" : "";
       return `<div class="ch ch${i + 1}${hit}"><div class="ct">${i + 1}위: ${nm(t.site)} · ${Math.round(t.p * 100)}%</div>${chart(t.site, d.sig)}</div>`;
     }).join("");
-    rb.innerHTML = `<div class="rh">측정 ${n} · 실제 <b>${nm(d.site)}</b></div><div class="charts">${charts}</div>`;
+    rb.innerHTML = `<div class="rh">측정 ${n} / 실제 <b>${nm(d.site)}</b></div><div class="charts">${charts}</div>`;
     rows.appendChild(rb); rows.scrollTop = rows.scrollHeight;
   }
 
